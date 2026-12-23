@@ -23,6 +23,8 @@ Each channel has a default look (`style:` in `config/channels.yaml`). To pick an
 
 Settings: `config/styles.yaml`. Caption CSS and templates: `packages/hive_render/assets/`. Callouts and diagram steps come from the local model and only appear on words that were really said.
 B-roll comes from `C:\hive-social\broll\<channel>\*.mp4`: drop in your own, or `server.py broll haunt_ar` makes one per prompt with the local LTX (about 40 GB of free memory, so close big apps first).
+Every look also gets memes, emoji bursts and full-screen words (`memes:` in `config/styles.yaml` sets how many, or delete the line to turn them off). The local model finds the joke lines, picks the meme whose usual meaning fits, and it lands on the spoken word. Why each one was picked: `C:\hive-social\memes\plans\<clip>.json`. To add a meme, put the image in `D:\MOM Rig\image-bank\<emotion>\` and add a row to `manifest.tsv`; it is learned on the next render. If LM Studio is off, the look renders without memes.
+Many memes are film stills or real people: a platform can still claim or limit a monetised post.
 
 One file by hand: `C:\envs\hive-social\Scripts\python.exe mcp_server\server.py run "<video>" [channel]`
 

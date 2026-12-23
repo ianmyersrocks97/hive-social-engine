@@ -16,6 +16,7 @@ from pathlib import Path
 
 from hive_core import LLMError, chat_json, config
 from hive_render import fast
+from hive_render.memes import memes
 
 ASSETS = Path(__file__).parent / "assets"
 BIN = Path(sys.executable).parent                       # auto-editor, demucs, manim and pycaps live beside this Python
@@ -115,14 +116,22 @@ def beats(words: list[dict], n: int, what: str) -> tuple[str, list[dict]]:
 
 
 # ---------------------------------------------------------------- motion graphics
+def _hyperframes(p: Path, src: Path, page: str, ctx: dict) -> Path:
+    """Render an HTML page over base.mp4 in folder p; returns the picture only (no sound)."""
+    tools = Path(ctx["tools"]["node"])
+    shutil.copy(src, p / "base.mp4")
+    shutil.copy(tools / "node_modules/gsap/dist/gsap.min.js", p)
+    (p / "index.html").write_text(page, "utf-8")
+    _run(["node", tools / "node_modules/hyperframes/bin/hyperframes.mjs", "render", p, "-o", p / "out.mp4", "-f", str(ctx["fps"]), "--crf", "14", "--quiet"], p)
+    return p / "out.mp4"
+
+
 def motion(src: Path, words: list[dict], opt: dict, ctx: dict) -> Path:
     """HyperFrames: title card, callouts on their cue words, and a keyframed push-in at each one."""
     title, items = beats(words, opt["callouts"], "key terms or facts for callouts")
     title = title or ctx["title"]
-    tools, p, dur = Path(ctx["tools"]["node"]), ctx["dir"] / "motion", ctx["dur"] / 1000
+    p, dur = ctx["dir"] / "motion", ctx["dur"] / 1000
     p.mkdir()
-    shutil.copy(src, p / "base.mp4")
-    shutil.copy(tools / "node_modules/gsap/dist/gsap.min.js", p)
     calls = [{"text": it["text"], "t": it["t"] / 1000,
               "end": min(items[i + 1]["t"] / 1000 if i + 1 < len(items) else dur, it["t"] / 1000 + 3.5, dur)} for i, it in enumerate(items)]
     calls = [c for c in calls if c["end"] - c["t"] >= 0.8]
@@ -131,9 +140,7 @@ def motion(src: Path, words: list[dict], opt: dict, ctx: dict) -> Path:
     page = (ASSETS / "motion.html").read_text("utf-8")
     for k, v in {"__DUR__": f"{dur:.3f}", "__CHANNEL__": html.escape((config("channels")["channels"].get(ctx["channel"]) or {}).get("name", ctx["channel"])), "__TITLE__": html.escape(title), "__CALLS__": divs, "__DATA__": data}.items():
         page = page.replace(k, v)
-    (p / "index.html").write_text(page, "utf-8")
-    _run(["node", tools / "node_modules/hyperframes/bin/hyperframes.mjs", "render", p, "-o", p / "out.mp4", "-f", str(ctx["fps"]), "--crf", "14", "--quiet"], p)
-    _ff("-i", p / "out.mp4", "-i", src, "-map", "0:v", "-map", "1:a", "-c", "copy", ctx["dir"] / "motion.mp4")
+    _ff("-i", _hyperframes(p, src, page, ctx), "-i", src, "-map", "0:v", "-map", "1:a", "-c", "copy", ctx["dir"] / "motion.mp4")
     return ctx["dir"] / "motion.mp4"
 
 
@@ -239,7 +246,7 @@ def ntsc(src: Path, words: list[dict], opt: dict, ctx: dict) -> Path:
     return out
 
 
-STEPS = (("cut", cut), ("demucs", demucs), ("diagram", diagram), ("motion", motion), ("broll", broll), ("captions", captions), ("ntsc", ntsc))
+STEPS = (("cut", cut), ("demucs", demucs), ("diagram", diagram), ("motion", motion), ("broll", broll), ("memes", memes), ("captions", captions), ("ntsc", ntsc))
 
 
 def render(otio_path, out_path, preset: dict, style: str, channel: str = "") -> Path:

@@ -1,25 +1,31 @@
 # Looks a clip can be rendered in. Picked by: marker tag `style:<name>` > `style:` of the channel in channels.yaml > fast.
-# Steps always run in this order: cut, demucs, diagram, motion, broll, captions, ntsc. Leave a key out to skip that step.
+# Steps always run in this order: cut, demucs, diagram, motion, broll, memes, captions, ntsc. Leave a key out to skip that step.
 tools:
   node: C:/hive-social/tools/node                # package.json: hyperframes, editly, gsap
   ntsc: C:/hive-social/tools/ntsc-rs/ntsc-rs-windows-standalone/bin/ntsc-rs-cli.exe
   wan2gp: D:/External Tools/Wan2GP               # local LTX-2.5, only used by `server.py broll`
+  memes: D:/MOM Rig/image-bank                    # <emotion>/<file> + manifest.tsv; new rows are learned on the next render
+  crowd: D:/MOM Rig/assets/crowd-sounds
 styles:
   retro_broadcast:                               # 90s PBS / tape
     cut: {margin: 0.15s}
+    memes: {memes: 6, emoji: 5, slams: 3, hold_ms: 1900}
     captions: retro_broadcast
     ntsc: {vhs_tape_speed: 2, tracking_noise: false}
   devlog_motion:                                 # zooms, title card, callouts
     cut: {margin: 0.2s}
     motion: {callouts: 4, zoom: 1.12}
+    memes: {memes: 6, emoji: 5, slams: 3, hold_ms: 1900}
     captions: terminal
   horror_teaser:
     demucs: {background: 0.6}                    # level of everything that is not a voice, before ducking
     broll: {inserts: 3, seconds: 1.6, transition: 0.35, names: [GlitchMemories, GlitchDisplace]}
+    memes: {memes: 3, emoji: 2, slams: 4, hold_ms: 1500}
     captions: horror
   explainer_diag:                                # diagram on top, speaker below
     cut: {margin: 0.2s}
     diagram: {steps: 4}
+    memes: {memes: 4, emoji: 4, slams: 2, hold_ms: 1800, top: 730}   # below the diagram
     captions: terminal
 # `server.py broll <channel>` makes one clip per prompt into C:/hive-social/broll/<channel>/. Drop your own mp4s there too.
 broll:

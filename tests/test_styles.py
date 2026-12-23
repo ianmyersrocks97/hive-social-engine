@@ -2,7 +2,7 @@
 import pytest
 
 from hive_core import LLMError, config
-from hive_render import styles
+from hive_render import memes, styles
 
 W = lambda s, e, w: {"s": s, "e": e, "w": w, "p": 0.9}
 
@@ -56,6 +56,27 @@ def test_beats_drop_cues_that_were_never_said(monkeypatch):
     assert styles.beats(words, 4, "steps") == ("", [])
 
 
+MEME = lambda emotion, vec: {"name": emotion, "emotion": emotion, "use": "x", "vec": vec}
+
+
+def test_meme_rank_prefers_meaning_then_variety():
+    bank = {"a": MEME("smug", [1, 0]), "b": MEME("smug", [0.99, 0.14]), "c": MEME("anger", [0, 1])}
+    assert memes.rank({"emotion": "smug"}, [1, 0], bank, {}) == ["a", "b", "c"]
+    assert memes.rank({"emotion": "smug"}, [1, 0], bank, {"a": 2})[0] == "b"
+
+
+def test_meme_plan_lands_on_spoken_words_without_overlap(monkeypatch):
+    words = [W(i * 500, i * 500 + 400, f"w{i}") for i in range(24)]
+    asked = iter([{"moments": [{"cue": "w5 w6", "emotion": "smug", "joke": "j"}, {"cue": "w7", "emotion": "smug", "joke": "j"}, {"cue": "never said", "emotion": "smug", "joke": "j"}],
+                   "emoji": [{"cue": "w1", "emoji": "home \U0001f3e0\U0001f4e2"}, {"cue": "w2", "emoji": "<b>"}], "slams": [{"cue": "w12"}, {"cue": "nope"}]},
+                  {"picks": [{"moment": 0, "pick": 0, "fit": 9}, {"moment": 1, "pick": 1, "fit": 8}, {"moment": 7, "pick": 0, "fit": 9}]}])
+    monkeypatch.setattr(memes, "chat_json", lambda *a, **k: next(asked))
+    monkeypatch.setattr(memes, "embed", lambda t, *a: [[1, 0]] * len(t))
+    got = memes.plan(words, 12000, {"memes": 3, "emoji": 2, "slams": 2, "hold_ms": 1500}, {"a": MEME("smug", [1, 0]), "b": MEME("smug", [1, 0.1])}, {})
+    assert [(e["kind"], e["t"]) for e in got] == [("emoji", 500), ("meme", 3000), ("slam", 6000)]
+    assert got[0]["text"] == "\U0001f3e0"                                            # words and extra emoji are dropped
+
+
 @pytest.mark.live
 @pytest.mark.parametrize("style", list(config("styles")["styles"]))
 def test_every_style_renders(tmp_path, monkeypatch, style):
@@ -67,5 +88,8 @@ def test_every_style_renders(tmp_path, monkeypatch, style):
     ffmpeg("-f", "lavfi", "-i", "color=green:s=320x576:r=24:d=4", str(tmp_path / "pool/haunt_ar/a.mp4"))
     monkeypatch.setattr(broll, "POOL", tmp_path / "pool")
     monkeypatch.setattr(styles, "chat_json", lambda *a, **k: {"title": "T", "items": [{"text": "One", "cue": "w1 w2"}, {"text": "Two", "cue": "w6 w7"}]})
+    monkeypatch.setattr(memes, "index", lambda root: {})
+    monkeypatch.setattr(memes, "USED", tmp_path / "used.json")
+    monkeypatch.setattr(memes, "plan", lambda *a: [{"kind": "slam", "t": 2000, "end": 2700, "text": "BOOM"}, {"kind": "emoji", "t": 3000, "end": 4000, "text": "\U0001f3e0"}])
     out = styles.render(make_otio(tmp_path, src), tmp_path / "o.mp4", PRESET, style, "haunt_ar")
     check_output(out)
