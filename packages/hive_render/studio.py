@@ -147,19 +147,24 @@ def render(otio_path, out_path, preset: dict) -> Path:
             raw = _resolve_render(resolve, otio_path, tl, st, d, name)
             return fast.encode(["-i", raw], "", tl["words"], preset, out_path, tl["source_range_ms"][1] - tl["source_range_ms"][0])
     finally:
-        try:
-            cur = pm.GetCurrentProject() if pm else None
-            if cur and not cur.GetName().startswith(("hive_", "Untitled Project")):
-                print(f"Resolve now has {cur.GetName()!r} open: someone is using it, so it stays running (delete {name} by hand)", file=sys.stderr)
-                return
-            if pm:
-                pm.CloseProject(cur)
-                pm.DeleteProject(name)
-            if resolve:
-                resolve.Quit()
-        except Exception:
-            pass
-        try:
-            proc.wait(30)
-        except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)    # only the Resolve we started
+        _shut(proc, resolve, pm, name)
+
+
+def _shut(proc, resolve, pm, name: str) -> None:
+    """Remove our project and quit the Resolve we started, unless a person has since opened their own project in it."""
+    try:
+        cur = pm.GetCurrentProject() if pm else None
+        if cur and not cur.GetName().startswith(("hive_", "Untitled Project")):
+            print(f"Resolve now has {cur.GetName()!r} open: someone is using it, so it stays running (delete {name} by hand)", file=sys.stderr)
+            return
+        if pm:
+            pm.CloseProject(cur)
+            pm.DeleteProject(name)
+        if resolve:
+            resolve.Quit()
+    except Exception:
+        pass
+    try:
+        proc.wait(30)
+    except subprocess.TimeoutExpired:
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)    # only the Resolve we started

@@ -81,7 +81,7 @@ def cut(con, asset_id: str, n: int = 5) -> list[dict]:
         picked: list[dict] = []
         for r in ranked:
             span = r["end_ms"] - r["start_ms"]
-            if all(max(0, min(r["end_ms"], p["end_ms"]) - max(r["start_ms"], p["start_ms"])) < 0.2 * min(span, p["end_ms"] - p["start_ms"])
+            if r in pressed or all(max(0, min(r["end_ms"], p["end_ms"]) - max(r["start_ms"], p["start_ms"])) < 0.2 * min(span, p["end_ms"] - p["start_ms"])
                    for p in picked):
                 picked.append(r)
             if len(picked) == n:

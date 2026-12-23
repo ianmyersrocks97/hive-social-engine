@@ -93,7 +93,8 @@ def candidates(tr: dict, scene_cuts: list[int], markers: list[dict], duration_ms
         pressed = kind == "marker" and anchor             # clip_now: a person asked for this moment, spoken or silent
         if pressed and (not w or w[1] < b - 5000):
             w = (max(0, a), min(max(b, MIN_MS), duration_ms))
-        if w and (pressed or sum(1 for x in tr["words"] if w[0] <= x["s"] < w[1]) >= MIN_WORDS) and all(_overlap(w, (o["start_ms"], o["end_ms"])) < 0.5 for o in out):
+        if w and (pressed or sum(1 for x in tr["words"] if w[0] <= x["s"] < w[1]) >= MIN_WORDS) and not any(
+                (o["start_ms"] <= b <= o["end_ms"] + 1000) if pressed else _overlap(w, (o["start_ms"], o["end_ms"])) >= 0.5 for o in out):
             tags = [m["tag"] for m in markers if w[0] <= m["t_ms"] <= w[1] + 5000]
             out.append({"start_ms": w[0], "end_ms": w[1], "seed": kind, "marker_tags": tags})
         if len(out) >= MAX_CANDIDATES:
