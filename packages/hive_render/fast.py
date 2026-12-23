@@ -104,11 +104,12 @@ def encode(in_args: list[str], vf: str, words: list[dict], preset: dict, out_pat
     return out_path
 
 
-def render(otio_path, out_path, preset: dict) -> Path:
+def render(otio_path, out_path, preset: dict, words: list[dict] | None = None) -> Path:
+    """`words` overrides the clip's own caption words; [] = no captions (the styles draw their own)."""
     from hive_cut import timeline
     tl = timeline.read_otio(otio_path)
     src, (start, end) = tl["asset"]["local_path"], tl["source_range_ms"]
     p = probe(src)
     crop_w = int(p["h"] * 9 / 16) // 2 * 2
     vf = f"crop=w={crop_w}:h={p['h']}:y=0:x='{crop_x_expr(tl['reframe'], p['w'], crop_w)}'"
-    return encode(["-ss", f"{start / 1000:.3f}", "-i", str(src)], vf, tl["words"], preset, out_path, end - start)
+    return encode(["-ss", f"{start / 1000:.3f}", "-i", str(src)], vf, tl["words"] if words is None else words, preset, out_path, end - start)

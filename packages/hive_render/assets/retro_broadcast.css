@@ -1,0 +1,4 @@
+.word { font-family: 'Arial Black', Impact, sans-serif; font-size: 21px; font-style: italic; text-transform: uppercase; color: #fff;
+  padding: 3px 5px; text-shadow: 2px 2px 0 #1b1464, 3px 3px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; }
+.word-being-narrated { color: #ffe13a; }
+.line { background: linear-gradient(#2b3fc4, #101a6b); border-top: 2px solid #ffe13a; border-bottom: 2px solid #ffe13a; padding: 2px 8px; }

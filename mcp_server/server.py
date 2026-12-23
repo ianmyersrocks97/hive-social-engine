@@ -3,6 +3,7 @@
 MCP (stdio):  python mcp_server/server.py
 Daemon:       python mcp_server/server.py daemon     (staging watcher, OBS markers, approvals, metrics)
 One VOD:      python mcp_server/server.py run <video> [channel]
+B-roll pool:  python mcp_server/server.py broll <channel>   (local LTX, needs about 40 GB of free memory)
 """
 from __future__ import annotations
 
@@ -55,13 +56,14 @@ def generate_cuts(asset_id: str, count: int = 5) -> list[dict]:
 
 
 @tool
-def render_clip(clip_id: str, lane: str = "fast") -> dict:
-    """Render one clip to a captioned 9:16 MP4. lane: fast (FFmpeg) or studio (DaVinci Resolve)."""
+def render_clip(clip_id: str, lane: str = "fast", style: str = "") -> dict:
+    """Render one clip to a captioned 9:16 MP4. style: retro_broadcast, devlog_motion, horror_teaser, explainer_diag, fast (plain FFmpeg)
+    or studio (DaVinci Resolve); empty = the clip's `style:` marker, then its channel's default. lane=studio is the same as style=studio."""
     import hive_render
     if lane not in ("fast", "studio"):
         raise ValueError("lane must be fast or studio")
     with connect() as con, gpu(con):
-        return _plain(hive_render.render(con, clip_id, lane))
+        return _plain(hive_render.render(con, clip_id, lane, style))
 
 
 @tool
@@ -94,7 +96,7 @@ def query_analytics(channel: str = "", limit: int = 50) -> list[dict]:
     """Published clips with their latest metrics. A null metric means the platform does not report it."""
     with connect() as con:
         return _plain(con.execute(
-            """select a.channel, c.clip_id, c.title, c.final_score, p.platform, p.status, p.published_at,
+            """select a.channel, c.clip_id, c.title, c.final_score, c.render_style, p.platform, p.status, p.published_at,
                       s.horizon, s.views, s.avg_view_s, s.hold_3s_rate, s.likes, s.shares, s.comments, s.link_clicks
                from published_posts p join clips c using (clip_id) join media_assets a using (asset_id)
                left join lateral (select * from engagement_snapshots e where e.post_id = p.post_id
@@ -159,7 +161,11 @@ def process(con, asset: dict, count: int = 5, lane: str = "fast", retry: bool = 
             if c["status"] not in ("candidate", "rendered", "failed"):
                 continue          # already with a person or scheduled
             try:
-                hive_render.render(con, c["clip_id"], lane)
+                try:
+                    hive_render.render(con, c["clip_id"], lane, "")
+                except Exception as ex:   # a broken look must not cost the clip: render it plain and say why
+                    failed[c["clip_id"]] = f"rendered plain, style failed: {ex}"[:500]
+                    hive_render.render(con, c["clip_id"], lane, "fast")
                 done.append(c["clip_id"])
             except Exception as ex:   # one bad clip must not lose the others
                 failed[c["clip_id"]] = str(ex)[:500]
@@ -263,6 +269,10 @@ if __name__ == "__main__":
     elif cmd == "daemon":
         STAGING.mkdir(parents=True, exist_ok=True)
         daemon()
+    elif cmd == "broll" and len(sys.argv) > 2:
+        from hive_render import broll
+        with connect() as c, gpu(c):
+            print(json.dumps(broll.make(sys.argv[2]), indent=2))
     elif cmd == "run" and len(sys.argv) > 2:
         import hive_ingest
         with connect() as c:

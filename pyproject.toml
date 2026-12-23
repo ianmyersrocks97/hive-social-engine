@@ -15,6 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
+styles = ["playwright", "auto-editor==31.13.0", "demucs==4.1.0", "manim==0.22.1", "pycaps @ git+https://github.com/francozanardi/pycaps@e2d36edfa08e3307d65b15bb20f17399dc2c9b40"]
 
 [tool.setuptools.packages.find]
 where = ["packages"]

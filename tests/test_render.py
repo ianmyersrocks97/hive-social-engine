@@ -175,7 +175,7 @@ def test_render_updates_clip_row(tmp_path, monkeypatch):
 
         def execute(self, sql, args=()):
             self.sql.append((sql, args))
-            row = {"asset_id": "t", "otio_path": otio, "status": "candidate"} if sql.startswith("select") else {"clip_id": args[2], "render_path": args[0], "status": "rendered"}
+            row = {"asset_id": "t", "otio_path": otio, "status": "candidate", "tags": [], "channel": "alian_myr5"} if sql.startswith("select") else {"clip_id": args[-1], "render_path": args[0], "status": "rendered"}
             return type("R", (), {"fetchone": lambda s: row})()
 
     con = Con()

@@ -99,7 +99,8 @@ def write_note(con, clips: list[dict], day, accounts: dict[str, str] | None = No
         body += [f"## {clip['clip_id']} — {clip.get('title') or ''}",
                  f"![[media/{clip['clip_id']}.jpg]]" if thumb and thumb.exists() else "(no thumbnail)",
                  f"File: [{render.name}]({render.as_uri()})" if render else "File: (not rendered)",
-                 f"Score: {float(clip.get('final_score') or 0):.2f}", ""]
+                 f"Score: {float(clip.get('final_score') or 0):.2f} · Look: {clip.get('render_style') or 'fast'}"
+                 + (" · has AI-generated b-roll: tick the platform's AI/altered-content box" if clip.get("render_style") == "horror_teaser" else ""), ""]
         for p in ch["platforms"]:
             if p not in copywriter.LIMITS:
                 continue

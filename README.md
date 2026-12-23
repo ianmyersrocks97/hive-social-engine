@@ -10,6 +10,20 @@ Stream recording in, captioned 9:16 clips out, a review note in Obsidian, then P
 
 Mark a moment live: Touch Portal HTTP action `http://127.0.0.1:8797/marker/clip_now` keeps the last 45 s, always. `marker/character:DJ_Scratch` and so on just tag it. Needs OBS > Tools > WebSocket Server Settings > Enable.
 
+## Looks
+Each channel has a default look (`style:` in `config/channels.yaml`). To pick another for one moment, press a Touch Portal button that calls `marker/style:horror_teaser`. If a look fails, the clip is still rendered plain and `pipeline_status` says why.
+
+| Look | Default for | What happens |
+|---|---|---|
+| `retro_broadcast` | `alian_myr5` | auto-editor, 90s captions (pycaps), VHS pass (ntsc-rs) |
+| `devlog_motion` | `hexgenie_dev`, `pantheon` | auto-editor, title card + callouts + zooms (HyperFrames), terminal captions |
+| `horror_teaser` | `haunt_ar` | voices isolated and the rest ducked (Demucs), eerie b-roll with GLSL glitches (Editly), horror captions |
+| `explainer_diag` | marker only | auto-editor, step diagram that lights up as it is said (Manim), terminal captions |
+| `fast` / `studio` | marker only | plain FFmpeg / DaVinci Resolve |
+
+Settings: `config/styles.yaml`. Caption CSS and templates: `packages/hive_render/assets/`. Callouts and diagram steps come from the local model and only appear on words that were really said.
+B-roll comes from `C:\hive-social\broll\<channel>\*.mp4`: drop in your own, or `server.py broll haunt_ar` makes one per prompt with the local LTX (about 40 GB of free memory, so close big apps first).
+
 One file by hand: `C:\envs\hive-social\Scripts\python.exe mcp_server\server.py run "<video>" [channel]`
 
 ## Parts
@@ -24,6 +38,7 @@ One file by hand: `C:\envs\hive-social\Scripts\python.exe mcp_server\server.py r
 
 ## Setup from scratch
 `uv venv --python 3.12 C:/envs/hive-social`, then the install line in `pyproject.toml`; copy `.env.example` to `.env`; `docker compose up -d` in the `MOM-Postiz` WSL distro; `server.py migrate`.
+Looks: `uv pip install playwright auto-editor==31.13.0 demucs==4.1.0 manim==0.22.1 "pycaps @ git+https://github.com/francozanardi/pycaps@e2d36edfa08e3307d65b15bb20f17399dc2c9b40"` (never plain `pycaps`: on PyPI that is another project), `playwright install chromium`, copy `tools/node/` to `C:/hive-social/tools/node` and run `npm ci` there, unzip ntsc-rs v0.9.7 standalone to `C:/hive-social/tools/ntsc-rs`.
 Supabase: put its connection string in `HIVE_DB_URL` and run `migrate`. Same SQL.
 
 ## Tests
@@ -33,4 +48,7 @@ Supabase: put its connection string in `HIVE_DB_URL` and run `migrate`. Same SQL
 - No speaker names: diarisation needs a gated Hugging Face token.
 - Postiz here has YouTube, Mastodon, Bluesky and Tumblr. X and TikTok stay manual under the studio's zero-paid policy.
 - Views and likes come from YouTube and whatever Postiz reports. Retention (`avg_view_s`, `hold_3s_rate`) has columns but no source yet: YouTube only gives it through the separate Analytics API.
+- MatAnyone2 is left out: its licence forbids commercial use. Captions and effects therefore sit in front of the subject, not behind.
+- The ntsc-rs OpenFX plugin crashes DaVinci Resolve 21 at start on this PC (tested twice, v0.9.7), so it is not installed. The VHS look uses the ntsc-rs command line instead.
+- `devlog_motion` has no animated code diffs: a recording carries no diff to draw.
 - The Studio lane pans once per shot; Resolve's API has no keyframes.

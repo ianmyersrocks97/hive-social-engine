@@ -1,0 +1,29 @@
+# Looks a clip can be rendered in. Picked by: marker tag `style:<name>` > `style:` of the channel in channels.yaml > fast.
+# Steps always run in this order: cut, demucs, diagram, motion, broll, captions, ntsc. Leave a key out to skip that step.
+tools:
+  node: C:/hive-social/tools/node                # package.json: hyperframes, editly, gsap
+  ntsc: C:/hive-social/tools/ntsc-rs/ntsc-rs-windows-standalone/bin/ntsc-rs-cli.exe
+  wan2gp: D:/External Tools/Wan2GP               # local LTX-2.5, only used by `server.py broll`
+styles:
+  retro_broadcast:                               # 90s PBS / tape
+    cut: {margin: 0.15s}
+    captions: retro_broadcast
+    ntsc: {vhs_tape_speed: 2, tracking_noise: false}
+  devlog_motion:                                 # zooms, title card, callouts
+    cut: {margin: 0.2s}
+    motion: {callouts: 4, zoom: 1.12}
+    captions: terminal
+  horror_teaser:
+    demucs: {background: 0.6}                    # level of everything that is not a voice, before ducking
+    broll: {inserts: 3, seconds: 1.6, transition: 0.35, names: [GlitchMemories, GlitchDisplace]}
+    captions: horror
+  explainer_diag:                                # diagram on top, speaker below
+    cut: {margin: 0.2s}
+    diagram: {steps: 4}
+    captions: terminal
+# `server.py broll <channel>` makes one clip per prompt into C:/hive-social/broll/<channel>/. Drop your own mp4s there too.
+broll:
+  haunt_ar:
+    - Slow handheld push down a dark hallway in an old empty house at night, one door at the far end creaks open by itself, dust in a weak flashlight beam, cold blue shadows, film grain
+    - Close shot of an old wooden rocking chair moving by itself in an empty attic, moonlight through a small dirty window, long shadows, still camera, film grain
+    - A tall thin shadow slides across peeling wallpaper with nobody there, a bare light bulb swings and flickers, night, film grain

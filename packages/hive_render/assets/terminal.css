@@ -1,0 +1,3 @@
+.word { font-family: Consolas, 'Cascadia Mono', monospace; font-weight: 700; font-size: 23px; color: #d7ffe6; padding: 4px 4px; }
+.word-being-narrated { color: #08130d; background: #4dff9a; border-radius: 3px; }
+.line { background: rgba(6, 14, 10, 0.88); border-left: 4px solid #4dff9a; padding: 2px 8px; }

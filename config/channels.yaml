@@ -4,18 +4,22 @@ channels:
   alian_myr5:
     name: Alian MYR5
     voice: Chaotic alien variety-show host. Short, funny, never corporate.
+    style: retro_broadcast      # default look, see styles.yaml; a `style:<name>` marker overrides it
     platforms: [youtube, tiktok, x, bluesky, mastodon, tumblr]
   hexgenie_dev:
     name: HexGenieOS Devlog
     voice: Solo builder showing real work. Plain, specific, a little awed.
+    style: devlog_motion
     platforms: [youtube, x, reddit, mastodon]
   haunt_ar:
     name: Haunt AR
     voice: Quiet dread. Few words.
+    style: horror_teaser
     platforms: [youtube, tiktok, x, reddit]
   pantheon:
     name: Pantheon
     voice: Mythic but dry.
+    style: devlog_motion
     platforms: [youtube, x, reddit]
 # Platforms Postiz may schedule. Everything else gets a copy-paste handoff in the review note.
 # X and TikTok stay manual under the studio's zero-paid policy (D:/postiz/README.md).
