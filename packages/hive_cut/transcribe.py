@@ -50,6 +50,20 @@ def silences(words: list[dict], duration_ms: int) -> list[list[int]]:
     return [[a, b] for a, b in zip(edges[0::2], edges[1::2]) if b - a >= MIN_SILENCE_MS]
 
 
+def join_words(raw) -> list[dict]:
+    """Whisper marks a new word with a leading space; "$111" + ",000" without one is a single word."""
+    out: list[dict] = []
+    for w in raw:
+        text = w.word.strip()
+        if not text:
+            continue
+        if out and not w.word[0].isspace() and w.start * 1000 - out[-1]["e"] < 300:
+            out[-1].update(e=round(w.end * 1000), w=out[-1]["w"] + text)
+        else:
+            out.append({"s": round(w.start * 1000), "e": round(w.end * 1000), "w": text, "p": round(float(w.probability), 3)})
+    return out
+
+
 def _run(audio: np.ndarray, name: str, device: str, compute: str):
     from faster_whisper import WhisperModel
     model = WhisperModel(name, device=device, compute_type=compute)
@@ -80,8 +94,7 @@ def transcribe(path) -> dict:
     gc.collect()
     if torch and torch.cuda.is_available():
         torch.cuda.empty_cache()            # LM Studio shares the card
-    words = [{"s": round(w.start * 1000), "e": round(w.end * 1000), "w": w.word.strip(), "p": round(float(w.probability), 3)}
-             for s in segs for w in (s.words or []) if w.word.strip()]
+    words = join_words(w for s in segs for w in (s.words or []))
     segments = [{"s": round(s.start * 1000), "e": round(s.end * 1000), "text": s.text.strip()} for s in segs if s.text.strip()]
     return {"words": words, "segments": segments, "silences": silences(words, duration_ms),
             "energy": energy(audio), "duration_ms": duration_ms}

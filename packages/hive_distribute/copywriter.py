@@ -36,6 +36,7 @@ def _tags(raw) -> list[str]:
 def fit(platform: str, title: str | None, body: str, hashtags: list[str]) -> dict:
     """Clamp to the platform's limits; hashtags are dropped before the body is truncated."""
     tlim, blim = LIMITS[platform]
+    body = re.sub(r"(?i)^\s*(hook|caption|body)\s*:\s*", "", body)   # it also labels its own fields
     body = re.sub(r"\s*#\w+", "", body).strip()   # the model repeats hashtags inline; they are appended once from the list
     out = {"body": body, "hashtags": _tags(hashtags)}
     if tlim:

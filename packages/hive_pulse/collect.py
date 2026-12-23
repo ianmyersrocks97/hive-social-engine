@@ -54,7 +54,8 @@ def reconcile(con, now: datetime, rest=_rest) -> int:
                         (p.get("releaseId"), datetime.fromisoformat(p["publishDate"].replace("Z", "+00:00")), w["post_id"]))
             n += 1
         elif p and p.get("state") == "ERROR":
-            con.execute("update published_posts set status = 'failed' where post_id = %s", (w["post_id"],))
+            # Postiz can report ERROR after the platform took the post: a person checks, nothing re-sends it
+            con.execute("update published_posts set status = 'uncertain' where post_id = %s", (w["post_id"],))
     return n
 
 

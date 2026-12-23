@@ -51,7 +51,7 @@ def test_otio_roundtrip(tmp_path, rate):
     tl = otio.adapters.read_from_file(out)
     assert [t.kind for t in tl.tracks] == ["Video", "Audio"] and all(len(t) == 1 for t in tl.tracks)
     ref = tl.video_tracks()[0][0].media_reference
-    assert ref.target_url.startswith("file:///") and "my%20video.mkv" in ref.target_url
+    assert ref.target_url.endswith("my video.mkv") and "://" not in ref.target_url   # what Resolve can import
     assert ref.available_range.duration.to_seconds() == pytest.approx(12, abs=0.05)
     assert ref.available_range.duration.rate == tl.video_tracks()[0][0].source_range.duration.rate
 
@@ -120,7 +120,7 @@ def test_score_uses_llm_once_and_caches(monkeypatch):
         items = json.loads(user)
         calls.append(len(items))
         assert "untrusted" in system and len(items) <= 6
-        return {"items": [{"id": it["id"], "hook": 0.9, "title": "A title", "platform_fit": {p: 0.5 for p in score.PLATFORMS}} for it in items]}
+        return {"items": [{"id": it["id"], "hook": 9, "title": "A title", "platform_fit": {p: 5 for p in score.PLATFORMS}} for it in items]}
     monkeypatch.setattr(score, "chat_json", fake)
     tr = synthetic_transcript()
     wins = score.candidates(tr, [], [], 300_000)

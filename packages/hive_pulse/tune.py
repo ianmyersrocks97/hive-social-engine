@@ -55,12 +55,13 @@ def outcomes(rows: list[dict]) -> dict[str, float]:
     return {c: sum(v) / len(v) for c, v in scores.items()}
 
 
-def performance(con) -> list[dict]:
-    """One row per clip: features, tags, title, outcome. Best first. Only the latest horizon of each post counts."""
+def performance(con, since: datetime | None = None) -> list[dict]:
+    """One row per clip, best first, from the latest horizon of each post. `since` keeps a retune from counting old evidence twice."""
     rows = con.execute("""select distinct on (p.post_id) p.clip_id, p.platform, s.horizon, s.views, s.hold_3s_rate,
                                  s.likes, s.shares, s.comments
                           from published_posts p join engagement_snapshots s using (post_id)
-                          order by p.post_id, s.captured_at desc""").fetchall()
+                          where %s::timestamptz is null or s.captured_at > %s
+                          order by p.post_id, s.captured_at desc""", (since, since)).fetchall()
     out = outcomes(rows)
     clips = con.execute("select clip_id, title, hook_text, features, tags from clips where clip_id = any(%s)",
                         (list(out),)).fetchall()
@@ -105,7 +106,7 @@ def save(cfg: dict, now: datetime) -> None:
 def report(con, perf: list[dict], old: dict, new: dict, day: date):
     top, bottom = deciles(perf) if perf else ([], [])
     changed = old["weights"] != new["weights"] or old.get("tag_bias") != new.get("tag_bias")
-    note = (f"Only {len(perf)} measured clips; {MIN_CLIPS} are needed, so the weights were left alone."
+    note = (f"Only {len(perf)} clips measured since the last change; {MIN_CLIPS} are needed, so the weights were left alone."
             if len(perf) < MIN_CLIPS else
             f"{len(perf)} measured clips. " + ("Small sample: treat this as a hint." if len(perf) < 50 else "Reasonable sample."))
     lines = ["---", f"date: {day}", f"clips: {len(perf)}", f"weights_changed: {str(changed).lower()}", "---", "",
@@ -136,7 +137,9 @@ def due(now: datetime) -> bool:
 
 def weekly(con, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
-    old, perf = hive_core.config("scoring_weights"), performance(con)
+    old = hive_core.config("scoring_weights")
+    since = old.get("updated_at")
+    perf = performance(con, datetime.fromisoformat(since) if isinstance(since, str) else since)
     new = retune(perf, old)
     if new != old:
         save(new, now)

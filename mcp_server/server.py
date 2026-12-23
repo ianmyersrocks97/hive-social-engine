@@ -6,25 +6,39 @@ One VOD:      python mcp_server/server.py run <video> [channel]
 """
 from __future__ import annotations
 
+import functools
 import json
+import os
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import anyio
 from mcp.server.fastmcp import FastMCP
 
 from hive_core import STAGING, VAULT_QUEUE, config, connect, migrate
 
 mcp = FastMCP("hive-social")
+LOOSE = "exists (select 1 from clips c where c.asset_id = a.asset_id and c.status in ('candidate','rendered'))"
+
+
+def tool(fn):
+    """Tools are blocking and slow: run them on a worker thread, off the MCP event loop."""
+    @functools.wraps(fn)
+    async def run(**kw):
+        return await anyio.to_thread.run_sync(functools.partial(fn, **kw))
+    mcp.add_tool(run)
+    return fn
 
 
 def _plain(x):
     return json.loads(json.dumps(x, default=str))
 
 
-@mcp.tool()
+@tool
 def ingest_vod(path: str, channel: str = "") -> dict:
     """Register a finished recording. channel: a key from channels.yaml, or empty to auto-detect."""
     import hive_ingest
@@ -32,32 +46,32 @@ def ingest_vod(path: str, channel: str = "") -> dict:
         return _plain(hive_ingest.ingest_file(con, path, channel or None))
 
 
-@mcp.tool()
+@tool
 def generate_cuts(asset_id: str, count: int = 5) -> list[dict]:
     """Transcribe, find scenes, score hooks and write .otio cut lists. Slow: minutes for a long VOD."""
     import hive_cut
-    with connect() as con:
+    with connect() as con, gpu(con):
         return _plain(hive_cut.cut(con, asset_id, max(1, min(count, 10))))
 
 
-@mcp.tool()
+@tool
 def render_clip(clip_id: str, lane: str = "fast") -> dict:
     """Render one clip to a captioned 9:16 MP4. lane: fast (FFmpeg) or studio (DaVinci Resolve)."""
     import hive_render
     if lane not in ("fast", "studio"):
         raise ValueError("lane must be fast or studio")
-    with connect() as con:
+    with connect() as con, gpu(con):
         return _plain(hive_render.render(con, clip_id, lane))
 
 
-@mcp.tool()
+@tool
 def queue_review(clip_ids: list[str]) -> str:
     """Write rendered clips with platform copy to today's Obsidian review note. Returns the note path."""
     with connect() as con:
         return _review(con, clip_ids)
 
 
-@mcp.tool()
+@tool
 def schedule_post(note_path: str) -> dict:
     """Schedule a review note in Postiz. Refuses unless a person set `status: approved` in the note."""
     from hive_distribute import distribute
@@ -75,7 +89,7 @@ def review_status(note) -> str | None:
     return review.frontmatter(note.read_text("utf-8")).get("status")
 
 
-@mcp.tool()
+@tool
 def query_analytics(channel: str = "", limit: int = 50) -> list[dict]:
     """Published clips with their latest metrics. A null metric means the platform does not report it."""
     with connect() as con:
@@ -89,7 +103,7 @@ def query_analytics(channel: str = "", limit: int = 50) -> list[dict]:
             (channel, channel, max(1, min(limit, 500)))).fetchall())
 
 
-@mcp.tool()
+@tool
 def pipeline_status() -> dict:
     """Counts by state, and every failure with its reason."""
     with connect() as con:
@@ -112,7 +126,7 @@ def _review(con, clip_ids: list[str]) -> str:
         con.execute("update clips set copy = %s::jsonb where clip_id = %s", (json.dumps(row["copy"]), cid))
         clips.append(row)
     try:
-        accounts = {i["identifier"]: i["name"] for i in postiz.integrations() if not i["disabled"]}
+        accounts = {i["identifier"]: f"{i['name']} (@{i['profile']})" for i in postiz.integrations() if not i["disabled"]}
     except postiz.PostizError:
         accounts = {}
     path = review.write_note(con, clips, date.today(), accounts)
@@ -120,29 +134,39 @@ def _review(con, clip_ids: list[str]) -> str:
     return str(path)
 
 
-_gpu = threading.Lock()   # one VOD at a time on the 16 GB card
+@contextmanager
+def gpu(con):
+    """One heavy job at a time across the daemon, the CLI and every MCP client. Postgres frees it if the holder dies."""
+    con.execute("select pg_advisory_lock(7301)")
+    try:
+        yield
+    finally:
+        con.execute("select pg_advisory_unlock(7301)")
 
 
 def process(con, asset: dict, count: int = 5, lane: str = "fast", retry: bool = False) -> dict:
-    """VOD to rendered clips to review note, no human in between. Stops before anything public."""
+    """VOD to rendered clips to review note, no human in between. Stops before anything public.
+    'cutting', or 'cut' with clips nobody rendered or queued, while we hold the lock = an earlier run died: carry on."""
     import hive_cut
     import hive_render
-    if asset["status"] not in (("new", "failed") if retry else ("new",)):
-        return {"asset_id": asset["asset_id"], "skipped": asset["status"]}
-    with _gpu:
-        return _process(con, asset, count, lane, hive_cut, hive_render)
-
-
-def _process(con, asset, count, lane, hive_cut, hive_render) -> dict:
-    clips, done, failed = hive_cut.cut(con, asset["asset_id"], count), [], {}
-    for c in clips:
-        try:
-            hive_render.render(con, c["clip_id"], lane)
-            done.append(c["clip_id"])
-        except Exception as ex:   # one bad clip must not lose the others
-            failed[c["clip_id"]] = str(ex)[:500]
-            con.execute("update clips set status = 'failed' where clip_id = %s", (c["clip_id"],))
-    return {"asset_id": asset["asset_id"], "rendered": done, "failed": failed, "note": _review(con, done) if done else None}
+    aid = asset["asset_id"]
+    with gpu(con):
+        now = con.execute(f"select status, {LOOSE} loose from media_assets a where asset_id = %s", (aid,)).fetchone()
+        if not (now["status"] in ("new", "cutting") or (retry and (now["status"] == "failed" or now["loose"]))):
+            return {"asset_id": aid, "skipped": now["status"]}
+        done, failed = [], {}
+        for c in hive_cut.cut(con, aid, count):
+            if c["status"] not in ("candidate", "rendered", "failed"):
+                continue          # already with a person or scheduled
+            try:
+                hive_render.render(con, c["clip_id"], lane)
+                done.append(c["clip_id"])
+            except Exception as ex:   # one bad clip must not lose the others
+                failed[c["clip_id"]] = str(ex)[:500]
+                con.execute("update clips set status = 'failed' where clip_id = %s", (c["clip_id"],))
+        if failed:
+            con.execute("update media_assets set error = %s where asset_id = %s", (json.dumps(failed)[:2000], aid))
+        return {"asset_id": aid, "rendered": done, "failed": failed, "note": _review(con, done) if done else None}
 
 
 def daemon() -> None:
@@ -156,8 +180,17 @@ def daemon() -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    with connect() as con:   # a crash mid-cut leaves 'cutting' behind
-        con.execute("update media_assets set status = 'new' where status = 'cutting'")
+    logging.getLogger("obsws_python").setLevel(logging.CRITICAL)   # one line from hive_ingest is enough
+    say = lambda x: print(json.dumps(_plain(x)), flush=True)
+
+    def backlog():
+        """Once at start: finish what a crash or reboot interrupted."""
+        with connect() as con:
+            for a in con.execute(f"select * from media_assets a where status in ('new','cutting') or (status = 'cut' and {LOOSE})").fetchall():
+                try:
+                    say(process(con, a, retry=True))
+                except Exception as ex:
+                    print(f"[backlog] {a['asset_id']}: {ex}", flush=True)
 
     def loop(name, fn):
         def run():
@@ -182,8 +215,11 @@ def daemon() -> None:
         """Processed raw VODs go to Drive; the staging copy goes 3 days later if nothing still needs it."""
         from hive_ingest import archive as a
         while True:
-            for r in con.execute("select asset_id from media_assets where status = 'cut' and cloud_uri is null").fetchall():
-                a.archive(con, r["asset_id"])
+            for r in con.execute(f"select asset_id from media_assets a where status = 'cut' and not {LOOSE}").fetchall():
+                try:
+                    a.archive(con, r["asset_id"])
+                except Exception as ex:   # one missing file or slow upload must not block the rest
+                    print(f"[archive] {r['asset_id']}: {ex}"[:400], flush=True)
             old = datetime.now(timezone.utc) - timedelta(days=3)
             for r in con.execute("select asset_id, local_path from media_assets where status = 'archived' and created_at < %s", (old,)).fetchall():
                 try:
@@ -197,19 +233,30 @@ def daemon() -> None:
 
     def _obs_done(path):
         with connect() as con:   # recordings stay where OBS put them; only STAGING files can ever be evicted
-            print(json.dumps(_plain(process(con, hive_ingest.ingest_file(con, path)))), flush=True)
+            say(process(con, hive_ingest.ingest_file(con, path)))
 
-    loop("staging", lambda con: hive_ingest.watch(con, lambda a: print(json.dumps(_plain(process(con, a))), flush=True)))
+    loop("staging", lambda con: hive_ingest.watch(con, lambda a: say(process(con, a))))
     loop("approvals", hive_distribute.watch)
     loop("metrics", metrics)
     loop("archive", archive)
     threading.Thread(target=obs.run, name="obs", daemon=True).start()
+    threading.Thread(target=backlog, name="backlog", daemon=True).start()
     uvicorn.run(hive_ingest.marker_app(obs), host="127.0.0.1", port=8797, log_level="warning")
+
+
+def _private_stdio() -> None:
+    """Windows: DLL loads and child processes hang on fd 0 while MCP is blocked reading it, and any stray native
+    print on fd 1 corrupts the protocol. MCP keeps private copies; everything else sees NUL and stderr."""
+    rin, rout = os.dup(0), os.dup(1)
+    os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+    os.dup2(2, 1)
+    sys.stdin, sys.stdout = open(rin, encoding="utf-8"), open(rout, "w", encoding="utf-8")
 
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "mcp"
     if cmd == "mcp":
+        _private_stdio()
         mcp.run()
     elif cmd == "migrate":
         print(migrate())

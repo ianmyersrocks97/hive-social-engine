@@ -65,6 +65,13 @@ async def _session(fn, send: bool):
             return await fn(s)
 
 
+def _definite(ex: BaseException) -> PostizError | None:
+    """anyio wraps errors in ExceptionGroup: dig out a clear rejection so it is not mistaken for an unknown outcome."""
+    if isinstance(ex, PostizError):
+        return ex
+    return next((d for e in getattr(ex, "exceptions", ()) if (d := _definite(e))), None)
+
+
 def call(tool: str, args: dict | None = None):
     """One MCP tool call. Raises Uncertain if the call may have reached Postiz and failed afterwards."""
     state = {"sent": False}
@@ -74,11 +81,11 @@ def call(tool: str, args: dict | None = None):
         return _unpack(await s.call_tool(tool, args or {}))
     try:
         return asyncio.run(_session(run, True))
-    except PostizError:
-        raise
-    except BaseException as ex:  # anyio wraps transport errors in ExceptionGroup
+    except BaseException as ex:
         if isinstance(ex, (KeyboardInterrupt, SystemExit)):
             raise
+        if d := _definite(ex):
+            raise d from None
         raise (Uncertain if state["sent"] else PostizError)(f"{type(ex).__name__}: {str(ex)[:300]}") from None
 
 
@@ -86,7 +93,10 @@ def tools() -> list[dict]:
     """Live tool names + input schemas (read-only)."""
     async def run(s):
         return [{"name": t.name, "schema": t.inputSchema} for t in (await s.list_tools()).tools]
-    return asyncio.run(_session(run, False))
+    try:
+        return asyncio.run(_session(run, False))
+    except Exception as ex:   # read-only, so nothing was sent: safe to retry
+        raise _definite(ex) or PostizError(f"Postiz MCP unreachable: {type(ex).__name__}") from None
 
 
 def _rest(method: str, path: str, **kw):

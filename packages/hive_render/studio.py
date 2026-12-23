@@ -148,8 +148,12 @@ def render(otio_path, out_path, preset: dict) -> Path:
             return fast.encode(["-i", raw], "", tl["words"], preset, out_path, tl["source_range_ms"][1] - tl["source_range_ms"][0])
     finally:
         try:
+            cur = pm.GetCurrentProject() if pm else None
+            if cur and not cur.GetName().startswith(("hive_", "Untitled Project")):
+                print(f"Resolve now has {cur.GetName()!r} open: someone is using it, so it stays running (delete {name} by hand)", file=sys.stderr)
+                return
             if pm:
-                pm.CloseProject(pm.GetCurrentProject())
+                pm.CloseProject(cur)
                 pm.DeleteProject(name)
             if resolve:
                 resolve.Quit()

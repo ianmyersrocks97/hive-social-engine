@@ -65,7 +65,7 @@ def distribute(con, note_path, kind: str = "schedule") -> dict:
         row = con.execute(
             "insert into published_posts(clip_id, platform, caption, render_lane, status) values (%s,%s,%s,%s,'submitting') "
             "on conflict (clip_id, platform) do update set caption=excluded.caption, status='submitting' "
-            "where published_posts.status='failed' returning post_id", (it["clip_id"], platform, it["copy"], clip["render_lane"])).fetchone()
+            "where published_posts.status='failed' and published_posts.postiz_post_id is null returning post_id", (it["clip_id"], platform, it["copy"], clip["render_lane"])).fetchone()
         if not row:
             st = con.execute("select status from published_posts where clip_id=%s and platform=%s", (it["clip_id"], platform)).fetchone()["status"]
             out["skipped"].append(f"{label} ({st})")

@@ -7,6 +7,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import yaml
+
 import hive_core
 from . import copywriter
 
@@ -80,6 +82,7 @@ def write_note(con, clips: list[dict], day, accounts: dict[str, str] | None = No
     while path.exists():
         n += 1
         path = q / f"{day}-{n}.md"
+    reserved = _reserved(q, ZoneInfo(sched["timezone"]))
     taken: dict[str, list[datetime]] = {}
     body = []
     for clip in clips:
@@ -104,7 +107,7 @@ def write_note(con, clips: list[dict], day, accounts: dict[str, str] | None = No
             text = _copy_text(p, c).replace("```", "'''")
             if p in postiz_ok:
                 if p not in taken:
-                    taken[p] = _taken(con, p)
+                    taken[p] = _taken(con, p) + reserved.get(p, [])
                 t = next_slot(p, taken[p], now, sched)
                 taken[p].append(t)
                 body += [f"- [x] {clip['clip_id']}:{p}", f"when: {_local(t, sched)}", "```text", text, "```", ""]
@@ -122,14 +125,33 @@ def write_note(con, clips: list[dict], day, accounts: dict[str, str] | None = No
 
 
 def frontmatter(text: str) -> dict:
+    """YAML, because Obsidian's Properties panel rewrites `clips: [a, b]` as a block list."""
     m = re.match(r"\A---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
-    if not m:
+    try:
+        out = yaml.safe_load(m.group(1)) if m else {}
+    except yaml.YAMLError:
         return {}
-    out = {}
-    for line in m.group(1).splitlines():
-        k, _, v = line.partition(":")
-        v = v.strip()
-        out[k.strip()] = [x.strip() for x in v[1:-1].split(",") if x.strip()] if v.startswith("[") else v
+    return out if isinstance(out, dict) else {}
+
+
+def _reserved(q: Path, tz) -> dict[str, list[datetime]]:
+    """Times already promised in other notes that are still waiting."""
+    out: dict[str, list[datetime]] = {}
+    for p in q.glob("*.md"):
+        text = p.read_text("utf-8")
+        if frontmatter(text).get("status") not in ("pending", "approved"):
+            continue
+        platform = None
+        for line in text.splitlines():
+            if m := ITEM.match(line):
+                platform = m.group(3) if m.group(1) != " " else None
+            elif platform and line.startswith("when:"):
+                try:
+                    out.setdefault(platform, []).append(
+                        datetime.strptime(line[5:].strip(), TIME_FMT).replace(tzinfo=tz).astimezone(timezone.utc))
+                except ValueError:
+                    pass
+                platform = None
     return out
 
 
@@ -140,7 +162,7 @@ def approved(path) -> list[dict]:
     if fm.get("status") != "approved":
         return []
     chans = hive_core.config("channels")
-    tz, clips, ok = ZoneInfo(chans["schedule"]["timezone"]), set(fm.get("clips", [])), set(chans["postiz_platforms"])
+    tz, clips, ok = ZoneInfo(chans["schedule"]["timezone"]), set(map(str, fm["clips"] if isinstance(fm.get("clips"), list) else [fm.get("clips")])), set(chans["postiz_platforms"])
     items, errors, cur, fence = [], [], None, None
     for no, line in enumerate(text.splitlines(), 1):
         if fence is not None:

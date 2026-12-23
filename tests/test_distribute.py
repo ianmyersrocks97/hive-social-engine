@@ -163,7 +163,7 @@ def test_distribute_uncertain_and_failed(env, monkeypatch):
     assert out["uncertain"] == ["a1-0-30000:mastodon"] and len(out["scheduled"]) == 3
     assert "## Problems" in p.read_text("utf-8") and review.frontmatter(p.read_text("utf-8"))["status"] == "approved"
     FakePostiz(monkeypatch, fail=("i-bluesky", postiz.PostizError))
-    con.execute("update published_posts set status='failed' where platform='tumblr'")
+    con.execute("update published_posts set status='failed', postiz_post_id=null where platform='tumblr'")
     n = len(fp.calls)
     out = dist.distribute(con, p)
     st = {r["platform"]: r["status"] for r in con.execute("select platform,status from published_posts").fetchall()}

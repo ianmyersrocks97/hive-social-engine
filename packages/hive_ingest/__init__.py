@@ -170,7 +170,11 @@ class ObsMarkers:
         self._req, self._events = obsws.ReqClient(**kw), obsws.EventClient(**kw)
         self._events.callback.register([self.on_record_state_changed, self.on_stream_state_changed])
         st = self._req.get_record_status()   # already recording when we attach: pick the clock up mid-way
-        if st.output_active and not self.recording:   # a reconnect mid-recording keeps its markers
+        same = self.recording and self.markers and st.output_duration >= self.markers[-1]["t_ms"]
+        if st.output_active and not same:   # a reconnect inside the same recording keeps its markers
+            if self.recording and self.markers:
+                log.warning("a new recording started while disconnected from OBS; %d markers of the old one lost, "
+                            "drop that file into staging to process it", len(self.markers))
             self._begin(st.output_duration / 1000)
         elif self.recording and not st.output_active:
             self.recording = False

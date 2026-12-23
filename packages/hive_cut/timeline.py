@@ -39,7 +39,7 @@ def write_otio(clip: dict, asset: dict, reframe: list, words: list, path) -> str
     start, end = int(clip["start_ms"]), int(clip["end_ms"])
     if end <= start:
         raise ValueError("clip end must be after start")
-    url = Path(src).resolve().as_uri()
+    url = str(Path(src).resolve())        # a plain path: Resolve 21 fails to import file:///...%20... URLs, and OBS names have spaces
     ref = otio.schema.ExternalReference(
         target_url=url, available_range=otio.opentime.TimeRange(
             otio.opentime.RationalTime(0, rate), otio.opentime.RationalTime(frames(asset["duration_ms"]), rate)))

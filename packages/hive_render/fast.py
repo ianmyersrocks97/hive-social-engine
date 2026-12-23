@@ -87,7 +87,7 @@ def encode(in_args: list[str], vf: str, words: list[dict], preset: dict, out_pat
         Path(d, "c.ass").write_text(captions.ass(words, preset), "utf-8")
         chain = ([vf] if vf else []) + [f"scale={f['width']}:{f['height']}:flags=lanczos", f"fps={f['fps']}", "ass=c.ass", "format=yuv420p"]
         Path(d, "vf.txt").write_text(",".join(chain), "utf-8")
-        log = _run([*in_args, "-t", f"{dur_ms / 1000:.3f}", "-vn", "-af", ln + ":print_format=json", "-f", "null", "-"], d)
+        log = _run([*in_args, "-t", f"{dur_ms / 1000:.3f}", "-map", "0:a:0", "-af", ln + ":print_format=json", "-f", "null", "-"], d)
         m = json.loads(re.findall(r"\{[^{}]*\}", log)[-1])
         af = "aresample=48000"
         if math.isfinite(float(m["input_i"])):

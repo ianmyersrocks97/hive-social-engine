@@ -75,6 +75,9 @@ def cut(con, asset_id: str, n: int = 5) -> list[dict]:
         if not asset["local_path"] or not Path(asset["local_path"]).exists():
             raise FileNotFoundError(f"source file is gone: {asset['local_path']}")
         ranked, tr, cuts = _rank(asset, config("scoring_weights"), make=True)
+        pressed = [r for r in ranked if "clip_now" in r["tags"]]      # a person's button press beats any score
+        ranked = pressed + [r for r in ranked if r not in pressed]
+        n = max(n, min(len(pressed), 20))
         picked: list[dict] = []
         for r in ranked:
             span = r["end_ms"] - r["start_ms"]
