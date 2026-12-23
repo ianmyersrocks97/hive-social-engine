@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hive-social-engine"
+version = "0.1.0"
+requires-python = ">=3.11"
+# torch comes from the cu128 index: uv pip install -e . --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match
+dependencies = [
+  "torch==2.8.0+cu128", "faster-whisper>=1.1.0", "opentimelineio>=0.18", "mediapipe", "scenedetect",
+  "opencv-contrib-python", "fastapi", "uvicorn", "httpx", "pyyaml", "psycopg[binary]", "pgvector",
+  "watchdog", "obsws-python", "mcp>=1.20,<2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["packages"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not live'"
+markers = ["live: needs GPU, Postiz, LM Studio or Resolve on this PC"]

@@ -1,0 +1,26 @@
+# prefix: a VOD whose file name starts with this goes to that channel. Otherwise: the staging subfolder name, then `default`.
+default: alian_myr5
+channels:
+  alian_myr5:
+    name: Alian MYR5
+    voice: Chaotic alien variety-show host. Short, funny, never corporate.
+    platforms: [youtube, tiktok, x, bluesky, mastodon, tumblr]
+  hexgenie_dev:
+    name: HexGenieOS Devlog
+    voice: Solo builder showing real work. Plain, specific, a little awed.
+    platforms: [youtube, x, reddit, mastodon]
+  haunt_ar:
+    name: Haunt AR
+    voice: Quiet dread. Few words.
+    platforms: [youtube, tiktok, x, reddit]
+  pantheon:
+    name: Pantheon
+    voice: Mythic but dry.
+    platforms: [youtube, x, reddit]
+# Platforms Postiz may schedule. Everything else gets a copy-paste handoff in the review note.
+# X and TikTok stay manual under the studio's zero-paid policy (D:/postiz/README.md).
+postiz_platforms: [youtube, mastodon, bluesky, tumblr]
+schedule:
+  timezone: America/Los_Angeles
+  windows: {youtube: ["12:00", "18:00"], mastodon: ["09:00", "17:00"], bluesky: ["09:00", "17:00"], tumblr: ["20:00"], default: ["12:00"]}
+  min_gap_hours: 4

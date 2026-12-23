@@ -1,0 +1,10 @@
+# final_score = sum(weights[f] * features[f]) + sum(tag_bias[tag]), clamped to 0..1. hive_pulse rewrites this file.
+version: 1
+updated_at: null
+weights:
+  hook: 0.40
+  pacing: 0.20
+  energy: 0.15
+  marker: 0.15
+  motion: 0.10
+tag_bias: {}
