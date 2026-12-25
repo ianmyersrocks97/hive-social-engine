@@ -19,6 +19,7 @@ TIME_FMT = "%Y-%m-%d %H:%M"
 ITEM = re.compile(r"^- \[([ xX])\] ([A-Za-z0-9_-]+):([a-z0-9_]+)\s*$")
 MIN_LEAD = timedelta(minutes=10)
 VERSION = re.compile(r"^Version: ([0-9a-f]{12})\b")
+CHANGED = re.compile(r"^Changed \d{4}-\d\d-\d\d \d\d:\d\d, after this note was written: ")
 EDIT_URL = "http://127.0.0.1:8797/edit/"
 
 
@@ -52,32 +53,49 @@ def locked(con, clip_id: str) -> str | None:
     return None
 
 
+def _restamp(p: Path, clip_id: str, now: str) -> bool:
+    """Put the new version in one note. False = nothing to do, or the owner saved the note at this very moment (try again; if it never works
+    the note keeps the old version, and distribute() refuses it)."""
+    before = p.read_bytes()
+    text = before.decode("utf-8")
+    head = f"## {clip_id} "
+    if head not in text or frontmatter(text).get("status") in ("approved", "scheduled") or now in text.splitlines():      # the last: same picture and sound as before
+        return False
+    lines, mine, fence, at = [], False, False, None
+    for line in text.splitlines():
+        if line.startswith("```"):
+            fence = not fence
+        elif not fence:
+            if line.startswith("## "):
+                mine = line.startswith(head)
+                at = len(lines) + 1 if mine else at
+            if mine and (VERSION.match(line) or CHANGED.match(line)):
+                continue
+            if (m := ITEM.match(line)) and m.group(2) == clip_id:
+                line = f"- [ ] {clip_id}:{m.group(3)}"
+        lines.append(line)
+        if mine and not fence and line.startswith("File: "):
+            at = len(lines)
+    if at is None:                                      # its heading is only quoted in somebody's text
+        return False
+    lines[at:at] = [now, f"Changed {datetime.now():{TIME_FMT}}, after this note was written: watch it again, then tick the platforms you want."]
+    tmp = p.with_suffix(".tmp")
+    try:
+        tmp.write_text("\n".join(lines) + "\n", "utf-8", newline="\n")
+        if p.read_bytes() != before:
+            return False
+        os.replace(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return True
+
+
 def changed(clip_id: str, render) -> list[Path]:
     """The clip was rendered again: in every waiting note, name the new version and clear its ticks, so an old look cannot approve it."""
-    out = []
+    out, now = [], _version_line(clip_id, render)
     for p in hive_core.VAULT_QUEUE.glob("*.md"):
-        text = p.read_text("utf-8")
-        if f"## {clip_id} " not in text or frontmatter(text).get("status") in ("approved", "scheduled"):
+        if not any(_restamp(p, clip_id, now) for _ in range(5)):
             continue
-        now, lines, mine, fence = _version_line(clip_id, render), [], False, False
-        if now in text.splitlines():
-            continue                                    # the same picture and sound as before
-        for line in text.splitlines():
-            if line.startswith("```"):
-                fence = not fence
-            elif not fence:
-                if line.startswith("## "):
-                    mine = line.startswith(f"## {clip_id} ")
-                if mine and (VERSION.match(line) or line.startswith("Changed ")):
-                    continue
-                if (m := ITEM.match(line)) and m.group(2) == clip_id:
-                    line = f"- [ ] {clip_id}:{m.group(3)}"
-            lines.append(line)
-            if mine and not fence and line.startswith("File: "):
-                lines += [now, f"Changed {datetime.now():{TIME_FMT}}, after this note was written: watch it again, then tick the platforms you want."]
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text("\n".join(lines) + "\n", "utf-8", newline="\n")
-        os.replace(tmp, p)
         thumb = Path(render).with_suffix(".jpg")
         if thumb.exists():
             (p.parent / "media").mkdir(exist_ok=True)
@@ -90,8 +108,8 @@ def stale(item: dict, render) -> str | None:
     """Is this file the one the person saw when they ticked it? None = yes."""
     if item["version"]:
         same = item["version"] == version(render)
-    else:                                               # a note from before versions existed: good if the file is not younger than the note's day
-        same = str(datetime.fromtimestamp(os.path.getmtime(render)).date()) <= item["day"]
+    else:                                               # a note from before versions existed: only a file from an earlier day is surely the one he saw
+        same = str(datetime.fromtimestamp(os.path.getmtime(render)).date()) < item["day"]
     return None if same else "the clip was changed after this note was written; watch it again and queue it for review again"
 
 

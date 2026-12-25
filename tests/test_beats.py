@@ -112,6 +112,25 @@ def test_prune_drops_the_oldest_and_never_what_is_in_use(tmp_path, monkeypatch):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a", "d"]
 
 
+def test_groups_are_not_joined_again():
+    """A short word is held on screen longer; grouping by those times would pull in the next beat's words."""
+    from hive_render import captions
+    two = [[{"w": "it", "s": 1000, "e": 1200}], [{"w": "next", "s": 1740, "e": 2000}]]
+    assert "NEXT" not in next(x for x in captions.ass([], PRESET, two).splitlines() if x.startswith("Dialogue"))
+
+
+def test_a_new_meme_picture_makes_its_beat_stale(tmp_path, monkeypatch):
+    from hive_render import styles
+    (tmp_path / "m.jpg").write_bytes(b"one")
+    monkeypatch.setattr(styles, "config", lambda _n: {"tools": {"memes": str(tmp_path)}})
+    monkeypatch.setattr(styles, "plan", lambda c: {"title": "", "labels": [], "broll": [], "memes": [{"kind": "meme", "t": 112000, "len": 1000, "file": "m.jpg"}]})
+    c = clip(steps={"memes": {}})
+    before = styles.rows(c)
+    (tmp_path / "m.jpg").write_bytes(b"other")
+    after = styles.rows(c)
+    assert before and beats.key(clip(rows=before), 300, 450) != beats.key(clip(rows=after), 300, 450)
+
+
 # ---------------------------------------------------------------- live
 def timeline(tmp_path, src, start, end, fix=None):
     from hive_cut import timeline as tl
@@ -164,6 +183,36 @@ def test_joined_clip_equals_a_full_render(tmp_path, monkeypatch, drawn, edit):
     pts = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time,flags", "-of", "json", str(joined)], capture_output=True, text=True).stdout
     pts = [float(x["pts_time"]) for x in json.loads(pts)["packets"]]
     assert all(abs(t - i / 30) < 0.001 for i, t in enumerate(pts))
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("kind", ["ts", "still"])
+def test_awkward_recordings_join_exactly(tmp_path, monkeypatch, drawn, kind):
+    """A .ts whose clock starts at 3.9 s, and a screen recording that stores nothing while the picture stands still."""
+    plain, src = tmp_path / "plain.mkv", tmp_path / ("src.ts" if kind == "ts" else "src.mkv")
+    make_source(plain, 20)
+    how = ["-c:v", "libx264", "-crf", "12", "-g", "250", "-c:a", "aac", "-output_ts_offset", "2.5"] if kind == "ts" else ["-vf", "select='not(between(n,121,185)+between(n,301,400))'", "-fps_mode", "vfr", "-c:v", "libx264", "-crf", "12", "-c:a", "copy"]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(plain), *how, str(src)], check=True)
+    fast.render(timeline(tmp_path, src, 1000, 17000), tmp_path / "a.mp4", PRESET)
+    for word in ("w9", "w13", "w20", "w30"):
+        changed = timeline(tmp_path, src, 1000, 17000, word)
+        joined = fast.render(changed, tmp_path / "b.mp4", PRESET)
+        with monkeypatch.context() as m:
+            m.setattr(beats, "CACHE", tmp_path / f"empty{word}")
+            full = fast.render(changed, tmp_path / "c.mp4", PRESET)
+        p = psnr(joined, full)
+        assert len(p) == 480 and min(p) > 40
+    if kind == "ts":                                                                    # and it is the right part of the recording
+        monkeypatch.setattr(beats, "CACHE", tmp_path / "plain")
+        assert min(psnr(full, fast.render(timeline(tmp_path, plain, 1000, 17000, "w30"), tmp_path / "p.mp4", PRESET))) > 30
+
+
+@pytest.mark.live
+def test_clip_to_the_very_end_of_a_recording_whose_picture_stops_first(tmp_path, drawn):
+    src = tmp_path / "src.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=9.1", "-f", "lavfi", "-i", "sine=f=440:d=10.02,volume=0.1", "-c:v", "libx264", "-c:a", "aac", str(src)], check=True)
+    out = fast.render(timeline(tmp_path, src, 0, 10023), tmp_path / "a.mp4", PRESET)
+    assert beats.frames(out) == 301 and abs(fast.probe(out)["dur_ms"] - 301 * 1000 / 30) < 5
 
 
 @pytest.mark.live

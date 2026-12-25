@@ -177,7 +177,8 @@ def rows(c: dict) -> list[dict]:
             out.append({**x, "kind": "step", "i": i, "end": now})
     lo, hi = 3 * fps, n - 2 * fps                       # b-roll: the hook and the last 2 s stay clean
     out += [{**x, "id": grid.file_id(x["file"])} for x in here if x.get("kind") == "broll" and lo <= x["t"] and x["end"] <= hi and Path(x["file"]).exists()]
-    out += [x for x in here if x.get("kind") in ("meme", "slam", "emoji") and x["end"] < n]
+    root = Path(config("styles")["tools"]["memes"])
+    out += [{**x, **({"id": grid.file_id(root / x["file"])} if x["kind"] == "meme" else {})} for x in here if x.get("kind") in ("meme", "slam", "emoji") and x["end"] < n]
     return out
 
 
@@ -188,7 +189,8 @@ def _hyperframes(p: Path, src: Path, page: str, c: dict) -> Path:
     shutil.copy(src, p / "base.mp4")
     shutil.copy(tools / "node_modules/gsap/dist/gsap.min.js", p)
     (p / "index.html").write_text(page, "utf-8")
-    _run(["node", tools / "node_modules/hyperframes/bin/hyperframes.mjs", "render", p, "-o", p / "out.mp4", "-f", str(c["fps"]), "--crf", "14", "--quiet"], p)
+    _run(["node", tools / "node_modules/hyperframes/bin/hyperframes.mjs", "render", p, "-o", p / "out.mp4", "-f", str(c["fps"]), "--crf", "14", "--quiet"], p,
+         env={"HYPERFRAMES_RENDER_DETACHED": "1"})       # else it stops when any program above this one in the process tree ends
     return p / "out.mp4"
 
 

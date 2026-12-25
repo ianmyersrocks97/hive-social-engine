@@ -30,8 +30,9 @@ def _groups(words: list[dict], max_words: int) -> list[list[dict]]:
     return out
 
 
-def ass(words: list[dict], preset: dict) -> str:
-    """`words` = [{"s","e","w"}] ms relative to the clip start; `preset` = config/render_presets.yaml (or just its `captions` block)."""
+def ass(words: list[dict], preset: dict, groups: list[list[dict]] | None = None) -> str:
+    """`words` = [{"s","e","w"}] ms relative to the clip start; `preset` = config/render_presets.yaml (or just its `captions` block).
+    `groups` = the same words already grouped: grouping times that were lengthened for the screen would join other groups."""
     cfg = preset.get("captions", preset)
     hi, white = _bgr(cfg["highlight"]), "&H00FFFFFF&"
     head = (
@@ -42,7 +43,7 @@ def ass(words: list[dict], preset: dict) -> str:
         f"{cfg['bottom_margin']},1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     lines = []
-    for g in _groups(words, cfg["max_words"]):
+    for g in _groups(words, cfg["max_words"]) if groups is None else groups:
         for i, w in enumerate(g):
             end = g[i + 1]["s"] if i + 1 < len(g) else max(w["e"], w["s"] + 200)
             text = " ".join((f"{{\\c{hi}}}{_esc(x['w'].strip())}{{\\c{white}}}" if j == i else _esc(x["w"].strip()))

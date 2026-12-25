@@ -97,7 +97,7 @@ def encode(in_args: list[str], vf: str, words: list[dict], preset: dict, out_pat
         af = "aresample=48000"
         if math.isfinite(float(m["input_i"])):
             af = (f"{ln}:measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}"
-                  f":measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true,aresample=48000")
+                  f":measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true,aresample=48000,asetpts=N/SR/TB")
         _run([*in_args, "-t", f"{dur_ms / 1000:.3f}", "-map", "0:v:0", "-map", "0:a:0?", "-dn", "-/filter:v", "vf.txt", "-af", af,
               "-c:v", f["codec"], "-preset", f["preset"], "-rc", "vbr", "-cq", str(f["cq"]), "-b:v", "0", "-pix_fmt", "yuv420p",
               "-c:a", "aac", "-b:a", f["audio_bitrate"], "-ar", "48000", "-movflags", "+faststart", str(tmp_out)], d)

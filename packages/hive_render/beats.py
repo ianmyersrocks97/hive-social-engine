@@ -5,6 +5,7 @@ The frame grid is the recording's clock (frame n shows time n/fps), not the clip
 Everything below counts in frames: source frames for ranges, output frames (0 = first frame of the finished clip) for what is on screen."""
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -71,12 +72,18 @@ def cached(c: dict, kind: str, what, ext: str, make) -> Path:
 
 def prune(keep: set[Path]) -> None:
     """Oldest out first until the cache fits its limit. `keep` = pieces of the clip that was just made."""
-    files = sorted(((p.stat(), p) for p in CACHE.iterdir() if p.is_file()), key=lambda x: x[0].st_mtime)
+    files = []
+    for p in CACHE.iterdir():
+        try:
+            files += [(p.stat(), p)] if p.is_file() else []
+        except FileNotFoundError:                                 # another clean-up was faster
+            pass
+    files.sort(key=lambda x: x[0].st_mtime)
     total = sum(s.st_size for s, _ in files)
     for s, p in files:
         if total <= LIMIT:
             break
-        if p in keep or time.time() - s.st_mtime < 3600:          # an hour: another render may be about to join these
+        if p in keep or time.time() - s.st_mtime < 6 * 3600:      # another render may be about to join these, and a styled one takes long
             continue
         try:
             p.unlink(missing_ok=True)
@@ -159,17 +166,33 @@ def key(c: dict, a: int, b: int) -> str:
 
 
 # ---------------------------------------------------------------- picture
+def _seek(c: dict, sec: float) -> float:
+    """Where to start reading so that the frame on screen at `sec` is among what comes. A .ts has no list of keyframes: a jump lands anywhere,
+    and nothing is shown until the next keyframe. So look what a jump gives, and step back until it is early enough."""
+    at, back = max(sec - 1, 0), 1
+    while c.get("loose") and at > 0:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-copyts", "-noaccurate_seek", "-ss", f"{at:.6f}", "-i", str(c["src"]), "-map", "0:v:0", "-vf", "settb=1/1000", "-fps_mode", "passthrough",
+                            "-enc_time_base", "1:1000", "-frames:v", "1", "-f", "framecrc", "-"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
+        first = [x for x in r.splitlines() if x and x[0] != "#"]
+        if first and int(first[0].split(",")[2]) / 1000 - float(c["t0"]) <= sec:
+            break
+        back *= 4
+        at = max(sec - back, 0)
+    return at
+
+
 def _input(c: dict, a: int, b: int) -> tuple[list, str]:
     """ffmpeg input + filters that give exactly output frames [a, b) of the reframed recording, whatever run they are made in."""
     fps, src = c["fps"], src_frames(c["chunks"], a, b)
     lo, hi = src[0][0], src[-1][1]
-    seek = max(lo / fps - 1, 0)
+    seek = _seek(c, lo / fps)
     show = fast.add([f"between(n,{x - lo},{y - lo - 1})" for x, y in src])
     w, h = c["preset"]["fast"]["width"], c["preset"]["fast"]["height"]
-    vf = [f"setpts=PTS-({c['t0']})/TB", f"fps={fps}:start_time={lo / fps:.9f}", "tpad=stop_duration=0.2:stop_mode=clone",       # the last frame of a recording may be missing
+    vf = [f"setpts=PTS-({c['t0']})/TB", f"fps={fps}:start_time={lo / fps:.9f}", "tpad=stop=-1:stop_mode=clone",       # the picture may end before the sound does
           f"trim=end_pts={hi}", f"setpts=PTS-{c['f0']}", f"crop=w={c['crop_w']}:h={c['size'][1]}:y=0:x='{c['crop_expr']}'", f"select='{show}'",
           f"setpts=N/({fps}*TB)", f"scale={w}:{h}:flags=lanczos"]
-    return ["-copyts", "-ss", f"{seek:.6f}", "-t", f"{hi / fps - seek + 0.5:.6f}", "-i", str(c["src"])], ",".join(vf)
+    # not accurate on purpose: the frame on screen at `lo` may have been recorded long before it (a still picture), and only the keyframe before it is sure to be
+    return ["-copyts", "-noaccurate_seek", "-ss", f"{seek:.6f}", "-i", str(c["src"])], ",".join(vf)
 
 
 def _encode(c: dict, in_args: list, vf: str, cuts: list[int], ass: str = "") -> None:
@@ -232,8 +255,8 @@ def picture(c: dict, say) -> list[Path]:
         if not c["steps"]:
             ms = 1000 / c["fps"]
             # half a frame early: a time right on a frame can be read as just after it, and the caption would come a frame late
-            words = [{**w, "s": (w["s"] - 0.5) * ms, "e": (w["e"] - 0.5) * ms} for g in groups_in(c, a, b) for w in g]
-            _encode(c, *_input(c, a, b), mine, captions.ass(words, c["preset"]))
+            groups = [[{**w, "s": (w["s"] - 0.5) * ms, "e": (w["e"] - 0.5) * ms} for w in g] for g in groups_in(c, a, b)]
+            _encode(c, *_input(c, a, b), mine, captions.ass([], c["preset"], groups))
             continue
         d = Path(tempfile.mkdtemp(dir=c["dir"]))
         more = min(b + 3, c["n"])                          # a tool that loses its last frame must not leave a hole at the join
@@ -261,6 +284,11 @@ def _loud(c: dict) -> str:
     return f"loudnorm=I={f['loudness_lufs']}:TP={f['true_peak_db']}:LRA=11"
 
 
+def _exact(c: dict, n: int) -> str:
+    """loudnorm stamps the last seconds of a quiet clip up to a tenth late: number the samples again, and give n frames of sound."""
+    return f",aresample=48000,asetpts=N/SR/TB,apad,atrim=end_sample={round(n * 48000 / c['fps'])}"
+
+
 def spoken(c: dict) -> Path:
     """The clip's own sound, before anything is cut or added. Looks get it at an even loudness: that is what auto-editor and the memes expect."""
     a, b, fps = c["f0"], c["f1"], c["fps"]
@@ -269,7 +297,7 @@ def spoken(c: dict) -> Path:
         raw = c["dir"] / "raw.wav" if c["steps"] else out
         fast._run(["-ss", f"{a / fps:.6f}", "-i", str(c["src"]), "-map", "0:a:0", "-af", f"aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad,atrim=end_sample={round((b - a) * 48000 / fps)}", str(raw)], str(c["dir"]))
         if c["steps"]:
-            fast._run(["-i", str(raw), "-af", _measured(raw, _loud(c)) + ",aresample=48000", str(out)], str(c["dir"]))
+            fast._run(["-i", str(raw), "-af", _measured(raw, _loud(c)) + _exact(c, b - a), str(out)], str(c["dir"]))
     return cached(c, "voice", [c["src_id"], a, b, fps, c["steps"] and _loud(c)], "wav", make)
 
 
@@ -292,7 +320,7 @@ def sound(c: dict, say) -> Path:
         wav = styles.sound(wav, c, say)
 
     def finish(out):
-        fast._run(["-i", str(wav), "-af", _measured(wav, _loud(c)) + ",aresample=48000", "-c:a", "aac", "-b:a", c["preset"]["fast"]["audio_bitrate"], str(out)], str(c["dir"]))
+        fast._run(["-i", str(wav), "-af", _measured(wav, _loud(c)) + _exact(c, c["n"]), "-c:a", "aac", "-b:a", c["preset"]["fast"]["audio_bitrate"], str(out)], str(c["dir"]))
     return cached(c, "sound", [wav.name, _loud(c), c["preset"]["fast"]["audio_bitrate"]], "m4a", finish)
 
 
@@ -312,8 +340,9 @@ def open_clip(otio_path, preset: dict, style: str, channel: str, d: Path) -> dic
     expr = fast.crop_x_expr(reframe, p["w"], crop_w)
     code = compile(expr, "crop", "eval")          # our own expression, from numbers only
     names = {"gte": lambda a, b: a >= b, "lt": lambda a, b: a < b}
-    t0 = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", str(src)], capture_output=True, text=True).stdout.strip()
-    c = {"dir": d, "used": set(), "src": src, "src_id": [tl["asset"].get("asset_id"), *file_id(src)], "t0": t0 if re.fullmatch(r"-?[\d.]+", t0) else "0", "size": [p["w"], p["h"]], "fps": fps,
+    form = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=start_time,format_name", "-of", "json", str(src)], capture_output=True, text=True).stdout or "{}").get("format", {})
+    t0 = form.get("start_time", "")
+    c = {"dir": d, "used": set(), "src": src, "src_id": [tl["asset"].get("asset_id"), *file_id(src)], "t0": t0 if re.fullmatch(r"-?[\d.]+", t0) else "0", "loose": "mpegts" in form.get("format_name", ""), "size": [p["w"], p["h"]], "fps": fps,
          "f0": f0, "f1": f1, "crop_w": crop_w, "crop_expr": expr, "crop_x": lambda t: eval(code, {"__builtins__": {}}, {**names, "t": t}), "preset": preset, "reframe": reframe,
          "style": style, "steps": {}, "channel": channel, "channel_name": (config("channels")["channels"].get(channel) or {}).get("name", channel), "clip_id": clip.get("clip_id") or "", "title": clip.get("title") or "", "chunks": [(f0, f1)], "rows": []}
     # word times on the frame grid of the recording: which frame a caption changes on must not depend on where the clip starts
@@ -360,7 +389,8 @@ def render(otio_path, out_path, preset: dict, style: str = "fast", channel: str 
             p, n = fast.probe(part), frames(part)
             if n != c["n"] or not p["audio"] or (p["w"], p["h"]) != (f["width"], f["height"]) or abs(p["dur_ms"] - c["n"] * 1000 / f["fps"]) > 60:
                 for b in beats:                       # one of them is damaged: the next try makes them again
-                    b.unlink(missing_ok=True)
+                    with contextlib.suppress(PermissionError):
+                        b.unlink(missing_ok=True)
                 raise RuntimeError(f"render verification failed: {n} frames of {c['n']}, {p}")
             os.replace(part, out_path)
         finally:

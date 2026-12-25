@@ -29,8 +29,8 @@ const IN = {
 E.forEach(e => {
   const id = "#e" + e.id, hold = e.end - e.t;
   if (e.kind === "meme") {
-    const card = id + " .card", rays = id + " .rays", [from, to] = IN[e.move];
-    if (e.move === "peek") from.x *= e.side;
+    const card = id + " .card", rays = id + " .rays", [start, to] = IN[e.move];
+    const from = e.move === "peek" ? {...start, x: start.x * e.side} : start;       /* a copy: other memes use IN too */
     tl.set(id, {opacity: 1}, e.t);
     tl.fromTo(card, from, Object.assign({rotation: e.move === "full" ? 0 : e.tilt}, to), e.t);
     tl.fromTo(rays, {scale: 0, rotation: 0}, {scale: 1, duration: .35, ease: "power2.out"}, e.t + .15);

@@ -103,11 +103,9 @@ def save(con, clip_id: str, start: int, end: int, say=lambda _msg: None) -> dict
     look = clip["render_style"] or clip["render_lane"] or ""        # no style on record = rendered plain, before looks existed
     try:
         row = trim(clip["otio_path"], new, start, end, clip)
-        hive_render.render(con, clip_id, style=look, otio=new, say=say)
+        return hive_render.render(con, clip_id, style=look, otio=new, say=say, also=row)
     finally:
         new.unlink(missing_ok=True)
-    return con.execute("update clips set start_ms = %s, end_ms = %s, hook_text = %s, transcript = %s where clip_id = %s returning *",
-                       (row["start_ms"], row["end_ms"], row["hook_text"], row["transcript"], clip_id)).fetchone()
 
 
 def _work(clip_id: str, start: int, end: int) -> None:

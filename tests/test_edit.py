@@ -1,6 +1,7 @@
 """Trim page: who may use it, what it refuses, and that a changed clip never rides on an old approval."""
 import json
 import sqlite3
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
@@ -133,7 +134,7 @@ def test_longer_clip_takes_words_from_the_transcript(web, monkeypatch):
         hive_edit.trim(web.dir / "c.otio", web.dir / "n.otio", 5000, 60001, ASSET)
 
 
-@pytest.mark.parametrize("ending", ["ok", "render fails", "approved meanwhile"])
+@pytest.mark.parametrize("ending", ["ok", "render fails", "approved meanwhile", "row fails", "thumbnail is open"])
 def test_old_clip_survives_until_the_new_one_is_good(web, monkeypatch, ending):
     import hive_render
     from hive_render import fast
@@ -152,7 +153,13 @@ def test_old_clip_survives_until_the_new_one_is_good(web, monkeypatch, ending):
     (web.dir / "out/a1").mkdir(parents=True)
     mp4 = web.dir / f"out/a1/{ID}.mp4"
     mp4.write_bytes(b"old")
-    if ending == "ok":
+    if ending == "row fails":
+        real = web.con.execute
+        monkeypatch.setattr(web.con, "execute", lambda q, *a: (_ for _ in ()).throw(RuntimeError("database gone")) if q.startswith("update clips set render_path") else real(q, *a))
+    if ending == "thumbnail is open":
+        swap = hive_render._swap
+        monkeypatch.setattr(hive_render, "_swap", lambda a, b: (_ for _ in ()).throw(RuntimeError("open")) if str(b).endswith(".jpg") else swap(a, b))
+    if ending in ("ok", "thumbnail is open"):
         row = hive_edit.save(web.con, ID, 12000, 38000)
         assert (row["start_ms"], row["end_ms"], row["status"]) == (12000, 38000, "pending") and mp4.read_bytes() == b"new"
         assert timeline.read_otio(web.dir / "c.otio")["clip"]["start_ms"] == 12000
@@ -161,7 +168,7 @@ def test_old_clip_survives_until_the_new_one_is_good(web, monkeypatch, ending):
             hive_edit.save(web.con, ID, 12000, 38000)
         assert mp4.read_bytes() == b"old" and (web.dir / "c.otio").read_bytes() == before
         assert web.con.execute("select start_ms from clips").fetchone()["start_ms"] == 10000
-    assert {p.name for p in mp4.parent.iterdir()} <= {mp4.name, f"{ID}.jpg"} and not list(web.dir.glob("*.edit.otio"))
+    assert {p.name for p in mp4.parent.iterdir()} <= {mp4.name, f"{ID}.jpg"} and not list(web.dir.glob("*.edit.otio")) and not list(web.dir.glob("*.old"))
 
 
 # ---------------------------------------------------------------- the review note
@@ -199,7 +206,7 @@ def test_rerender_clears_ticks_and_a_new_tick_counts(env, monkeypatch):       # 
     assert dist.distribute(con, p)["scheduled"] == ["a1-0-30000:mastodon"] and "My own words" in fp.calls[0][2]
 
 
-@pytest.mark.parametrize("day,ok", [("2020-01-01", False), ("2099-01-01", True)])
+@pytest.mark.parametrize("day,ok", [("2020-01-01", False), (date.today().isoformat(), False), ("2099-01-01", True)])
 def test_note_from_before_versions(env, monkeypatch, day, ok):       # noqa: F811
     con, clip, tmp = env
     FakePostiz(monkeypatch)
@@ -208,3 +215,36 @@ def test_note_from_before_versions(env, monkeypatch, day, ok):       # noqa: F81
     p.write_text("\n".join(lines).replace("day: 2026-12-23", f"day: {day}"), "utf-8")
     approve(p)
     assert bool(dist.distribute(con, p)["scheduled"]) == ok
+
+
+@pytest.mark.parametrize("no_file_line", [False, True])
+def test_rerender_keeps_the_owners_own_lines(env, monkeypatch, no_file_line):       # noqa: F811
+    con, clip, tmp = env
+    FakePostiz(monkeypatch)
+    p = note(env)
+    lines = p.read_text("utf-8").splitlines()
+    at = next(i for i, x in enumerate(lines) if x.startswith("Score: "))
+    lines[at:at] = ["Changed my mind: keep for Friday"]
+    p.write_text("\n".join(x for x in lines if not (no_file_line and x.startswith("File: "))), "utf-8")
+    for body in (b"new", b"newer"):
+        (tmp / "c1.mp4").write_bytes(body)
+        assert review.changed("a1-0-30000", tmp / "c1.mp4") == [p]
+    text = p.read_text("utf-8")
+    assert "Changed my mind: keep for Friday" in text and text.count("after this note was written") == 1
+    assert text.count("Version: ") == 1 and f"Version: {review.version(tmp / 'c1.mp4')}" in text
+
+
+def test_a_save_in_obsidian_at_the_same_moment_is_not_lost(env, monkeypatch):       # noqa: F811
+    con, clip, tmp = env
+    FakePostiz(monkeypatch)
+    p, real, saves = note(env), review.Path.write_text, []
+
+    def write(self, *a, **k):
+        if self.suffix == ".tmp" and not saves:
+            saves.append(1)
+            real(p, p.read_text("utf-8").replace("Body mastodon", "Saved just now"), "utf-8")
+        return real(self, *a, **k)
+    monkeypatch.setattr(review.Path, "write_text", write)
+    (tmp / "c1.mp4").write_bytes(b"new")
+    assert review.changed("a1-0-30000", tmp / "c1.mp4") == [p]
+    assert "Saved just now" in p.read_text("utf-8") and "- [x]" not in p.read_text("utf-8") and not list(p.parent.glob("*.tmp"))
