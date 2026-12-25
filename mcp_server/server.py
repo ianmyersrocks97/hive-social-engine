@@ -2,6 +2,7 @@
 
 MCP (stdio):  python mcp_server/server.py
 Daemon:       python mcp_server/server.py daemon     (staging watcher, OBS markers, approvals, metrics)
+Trim page:    python mcp_server/server.py edit       (only http://127.0.0.1:8797/edit; watches, uploads and posts nothing)
 One VOD:      python mcp_server/server.py run <video> [channel]
 B-roll pool:  python mcp_server/server.py broll <channel>   (local LTX, needs about 40 GB of free memory)
 """
@@ -258,6 +259,9 @@ if __name__ == "__main__":
     elif cmd == "daemon":
         STAGING.mkdir(parents=True, exist_ok=True)
         daemon()
+    elif cmd == "edit":
+        import hive_ingest
+        hive_ingest.serve_markers(hive_ingest.ObsMarkers())
     elif cmd == "broll" and len(sys.argv) > 2:
         from hive_render import broll
         with connect() as c, gpu(c):
