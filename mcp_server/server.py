@@ -13,14 +13,13 @@ import os
 import sys
 import threading
 import time
-from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import anyio
 from mcp.server.fastmcp import FastMCP
 
-from hive_core import STAGING, VAULT_QUEUE, config, connect, migrate
+from hive_core import STAGING, VAULT_QUEUE, config, connect, gpu, migrate
 
 mcp = FastMCP("hive-social")
 LOOSE = "exists (select 1 from clips c where c.asset_id = a.asset_id and c.status in ('candidate','rendered'))"
@@ -134,16 +133,6 @@ def _review(con, clip_ids: list[str]) -> str:
     path = review.write_note(con, clips, date.today(), accounts)
     con.execute("update clips set status = 'pending' where clip_id = any(%s)", (clip_ids,))
     return str(path)
-
-
-@contextmanager
-def gpu(con):
-    """One heavy job at a time across the daemon, the CLI and every MCP client. Postgres frees it if the holder dies."""
-    con.execute("select pg_advisory_lock(7301)")
-    try:
-        yield
-    finally:
-        con.execute("select pg_advisory_unlock(7301)")
 
 
 def process(con, asset: dict, count: int = 5, lane: str = "fast", retry: bool = False) -> dict:

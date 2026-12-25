@@ -1,4 +1,4 @@
-"""Fast lane: one ffmpeg pass (accurate seek, dynamic 9:16 crop, burned captions, NVENC) after a loudnorm measuring pass."""
+"""Fast lane (dynamic 9:16 crop, burned captions, NVENC; drawn beat by beat in beats.py) and the one-pass encode the studio lane ends with."""
 from __future__ import annotations
 
 import json
@@ -38,7 +38,7 @@ def shots(reframe: list[dict]) -> list[list[tuple[int, float]]]:
     """Keyframes (t ms, centre x 0..1) split into shots wherever x jumps more than JUMP (a hard cut)."""
     kf: dict[int, float] = {}
     for k in sorted(reframe, key=lambda k: k["t"]):
-        kf[max(0, int(k["t"]))] = float(k["x"])
+        kf[max(0, k["t"])] = float(k["x"])
     runs: list[list[tuple[int, float]]] = []
     for t, cx in sorted(kf.items()) or [(0, 0.5)]:
         if runs and abs(cx - runs[-1][-1][1]) <= JUMP * max(1, (t - runs[-1][-1][0]) / 250):   # a pan can't cover JUMP in 250 ms
@@ -46,6 +46,11 @@ def shots(reframe: list[dict]) -> list[list[tuple[int, float]]]:
         else:
             runs.append([(t, cx)])
     return runs
+
+
+def add(terms: list[str]) -> str:
+    """A long sum in brackets of 40: ffmpeg gives up ("Cannot allocate memory") on about 100 terms in a row."""
+    return "+".join("(" + "+".join(terms[i:i + 40]) + ")" for i in range(0, len(terms), 40))
 
 
 def crop_x_expr(reframe: list[dict], src_w: int, crop_w: int) -> str:
@@ -63,9 +68,9 @@ def crop_x_expr(reframe: list[dict], src_w: int, crop_w: int) -> str:
     for a, b, x0, x1 in pieces:
         if b <= a:
             continue
-        body = f"{x0}" if x0 == x1 else f"({x0}+({x1 - x0:.1f})*(t-{a:.3f})/{b - a:.3f})"
-        terms.append(f"gte(t,{a:.3f})*lt(t,{b:.3f})*{body}")
-    return "+".join(terms)
+        body = f"{x0}" if x0 == x1 else f"({x0}+({x1 - x0:.1f})*(t-{a:.6f})/{b - a:.6f})"
+        terms.append(f"gte(t,{a:.6f})*lt(t,{b:.6f})*{body}")
+    return add(terms)
 
 
 def _run(args: list[str], cwd: str) -> str:
@@ -76,7 +81,7 @@ def _run(args: list[str], cwd: str) -> str:
 
 
 def encode(in_args: list[str], vf: str, words: list[dict], preset: dict, out_path, dur_ms: int) -> Path:
-    """Shared by the fast and studio lanes: `in_args` = input options + `-i`, `vf` = leading video filters ('' = none).
+    """The studio lane's last pass: `in_args` = input options + `-i`, `vf` = leading video filters ('' = none).
     Measures loudness, then one NVENC pass with scale, captions and linear loudnorm. Verified, then atomically moved to out_path."""
     f = preset["fast"]
     out_path = Path(out_path)
@@ -104,12 +109,6 @@ def encode(in_args: list[str], vf: str, words: list[dict], preset: dict, out_pat
     return out_path
 
 
-def render(otio_path, out_path, preset: dict, words: list[dict] | None = None) -> Path:
-    """`words` overrides the clip's own caption words; [] = no captions (the styles draw their own)."""
-    from hive_cut import timeline
-    tl = timeline.read_otio(otio_path)
-    src, (start, end) = tl["asset"]["local_path"], tl["source_range_ms"]
-    p = probe(src)
-    crop_w = int(p["h"] * 9 / 16) // 2 * 2
-    vf = f"crop=w={crop_w}:h={p['h']}:y=0:x='{crop_x_expr(tl['reframe'], p['w'], crop_w)}'"
-    return encode(["-ss", f"{start / 1000:.3f}", "-i", str(src)], vf, tl["words"] if words is None else words, preset, out_path, end - start)
+def render(otio_path, out_path, preset: dict, say=None) -> Path:
+    from hive_render import beats
+    return beats.render(otio_path, out_path, preset, say=say or beats.QUIET)

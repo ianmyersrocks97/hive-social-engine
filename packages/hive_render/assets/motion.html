@@ -24,5 +24,9 @@ D.calls.forEach((c, i) => {
   tl.to("#cam", {scale: 1, duration: .25, ease: "power2.inOut"}, c.end - .25);
 });
 tl.to("#bar", {scaleX: 1, duration: D.dur, ease: "none"}, 0);
-window.__timelines = window.__timelines || {}; window.__timelines.root = tl;
+tl.set({}, {}, __TOTAL__);
+/* the timeline is the whole clip; this render shows __DUR__ s of it from __OFF__ */
+tl.time(__OFF__);
+const root = gsap.timeline({paused: true}).add(tl.tweenFromTo(__OFF__, __OFF__ + __DUR__, {duration: __DUR__, ease: "none", immediateRender: true}), 0);
+window.__timelines = window.__timelines || {}; window.__timelines.root = root;
 </script></body></html>

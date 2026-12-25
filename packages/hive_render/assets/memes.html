@@ -56,6 +56,9 @@ E.forEach(e => {
     });
   }
 });
-tl.set({}, {}, __DUR__);
-window.__timelines = window.__timelines || {}; window.__timelines.root = tl;
+tl.set({}, {}, __TOTAL__);
+/* the timeline is the whole clip; this render shows __DUR__ s of it from __OFF__ */
+tl.time(__OFF__);
+const root = gsap.timeline({paused: true}).add(tl.tweenFromTo(__OFF__, __OFF__ + __DUR__, {duration: __DUR__, ease: "none", immediateRender: true}), 0);
+window.__timelines = window.__timelines || {}; window.__timelines.root = root;
 </script></body></html>

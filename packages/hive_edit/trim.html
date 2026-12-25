@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="icon" href="data:,"><title>Trim clip · HIVE-Social</title>
+<style>
+:root{color-scheme:dark;--bg:#101214;--panel:#191c20;--line:#2c3138;--text:#eef0f2;--dim:#9aa3ad;--pick:#ffd400;--bad:#ff8a80;--good:#7fdc9a}
+*{box-sizing:border-box;margin:0} body{background:var(--bg);color:var(--text);font:16px/1.45 system-ui,"Segoe UI",sans-serif;padding:12px max(12px,env(safe-area-inset-right)) 96px max(12px,env(safe-area-inset-left))}
+main{max-width:960px;margin:0 auto;display:grid;gap:12px} h1{font-size:19px;line-height:1.3;overflow-wrap:anywhere} .dim{color:var(--dim);font-size:14px} [hidden]{display:none!important}
+#view{position:relative;background:#000;border-radius:10px;overflow:hidden;aspect-ratio:16/9;width:min(100%,calc(46vh*16/9));margin:0 auto} #view video{display:block;width:100%;height:100%}
+#frame{position:absolute;top:0;bottom:0;border:2px solid var(--pick);box-shadow:0 0 0 999px rgba(0,0,0,.55);pointer-events:none}
+#wait{position:absolute;inset:0;display:grid;place-items:center;background:#000c;color:var(--dim);padding:16px;text-align:center}
+#times{display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums} #times b{font-weight:600}
+#strip{position:relative;height:72px;margin:0 24px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer}
+#strip canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:6px;background:var(--panel)}
+#sel{position:absolute;top:0;bottom:0;border-block:4px solid var(--pick);background:#ffd4001c;pointer-events:none}
+.grip{position:absolute;top:-6px;bottom:-6px;width:48px;touch-action:none;cursor:ew-resize;outline:none;z-index:2} .grip::before{content:"";position:absolute;top:0;bottom:0;width:20px;background:var(--pick)}
+.grip::after{content:"";position:absolute;top:50%;width:3px;height:26px;margin-top:-13px;background:#4a3d00;border-radius:2px} .grip:focus-visible::before{box-shadow:0 0 0 3px var(--bg),0 0 0 6px #fff}
+#a{transform:translateX(-100%)} #a::before{right:0;border-radius:9px 0 0 9px} #a::after{right:9px} #b::before{left:0;border-radius:0 9px 9px 0} #b::after{left:9px}
+#head{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:#fff;pointer-events:none}
+button{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:9px;min-height:46px;padding:8px 14px;cursor:pointer} button:hover:not(:disabled){border-color:#59636e} button:focus-visible{outline:3px solid #fff;outline-offset:2px} button:disabled{opacity:.45;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center} .edge[aria-pressed=true]{background:var(--pick);border-color:var(--pick);color:#1a1600;font-weight:600} @media(max-width:560px){.six{display:grid;grid-template-columns:repeat(4,1fr)} .edge{grid-column:span 2} .two{display:grid;grid-template-columns:1fr 1fr}} .step{min-width:52px;padding-inline:8px;font-variant-numeric:tabular-nums}
+#words{background:var(--panel);border-radius:10px;padding:8px;max-height:24vh;overflow:auto;position:relative} #words button{all:unset;cursor:pointer;padding:7px 4px;border-radius:5px;color:#7c858f;display:inline-block} #words button.in{color:var(--text)} #words button.first,#words button.last{background:var(--pick);color:#1a1600} #words button.now{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:5px} #words button:focus-visible{outline:2px solid #fff}
+#bar{position:fixed;inset:auto 0 0;background:var(--panel);border-top:1px solid var(--line);padding:10px max(12px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-bottom));z-index:5} #bar>div{max-width:960px;margin:0 auto;display:flex;gap:12px;align-items:center;justify-content:space-between} #say{min-width:0;overflow-wrap:anywhere;font-size:15px;max-height:30vh;overflow:auto}
+#save{background:var(--pick);border-color:var(--pick);color:#1a1600;font-weight:650;flex:none} .bad{color:var(--bad)} .good{color:var(--good)}
+#done video{display:block;max-height:70vh;max-width:100%;border-radius:10px;margin-top:8px;background:#000} #list a{display:block;color:var(--text);background:var(--panel);border-radius:10px;padding:12px 14px;margin-bottom:8px;text-decoration:none} #list a:hover{background:#22262b}
+</style></head><body><main>
+<header><h1 id="title">Opening the clip…</h1><p class="dim" id="sub"></p></header>
+<div id="list"></div>
+<div id="edit" hidden style="display:grid;gap:14px">
+  <div id="view"><video id="v" playsinline preload="auto"></video><div id="frame"></div><div id="wait">Preparing the recording…</div></div>
+  <div id="times"><span>Start <b id="ta"></b></span><b id="len"></b><span>End <b id="tb"></b></span></div>
+  <div id="strip"><canvas id="c"></canvas><div id="sel"></div><div id="head"></div>
+    <div class="grip" id="a" role="slider" tabindex="0" aria-label="Start of the clip"></div><div class="grip" id="b" role="slider" tabindex="0" aria-label="End of the clip"></div></div>
+  <div id="words"></div>
+  <p class="dim" id="hint">Drag a yellow handle; it catches on the edges of words. Or choose Start or End and tap a word.</p>
+  <div class="row six" role="group" aria-label="Move one edge"><button class="edge" id="ea" aria-pressed="true">Start</button><button class="edge" id="eb" aria-pressed="false">End</button>
+    <button class="step" data-w="-1" aria-label="One word earlier">◀ word</button><button class="step" data-w="1" aria-label="One word later">word ▶</button><button class="step" data-ms="-100">−0.1 s</button><button class="step" data-ms="100">+0.1 s</button></div>
+  <div class="row two"><button id="play">Play clip</button><button id="tail">Play the ending</button><button id="more">Show more recording</button><button id="undo">Undo changes</button></div>
+</div>
+<section id="done" hidden><h1>The new version</h1><p class="dim">Its ticks in the review note were cleared. Watch it, then tick the platforms again.</p><video id="out" controls playsinline preload="metadata"></video></section>
+</main>
+<div id="bar" hidden><div><span id="say" role="status"></span><button id="save" disabled>Save and render</button></div></div>
+<script>
+const $ = i => document.getElementById(i), id = decodeURIComponent(location.pathname.split("/")[2] || ""), v = $("v");
+let D, a, b, edge = "a", until = null, busy = false, pad = 0, seekTo = null;
+const clock = ms => { const s = Math.round(ms / 100) / 10, m = Math.floor(s / 60); return m + ":" + (s - m * 60).toFixed(1).padStart(4, "0"); };
+const say = (t, cls = "") => { $("say").textContent = t; $("say").className = cls; };
+const get = async (u, o) => { let r; try { r = await fetch(u, o); } catch { throw Error("HIVE-Social is not answering. Is its window still open?"); } const j = await r.json().catch(() => ({error: "HTTP " + r.status})); if (!r.ok) throw Error(j.error || "HTTP " + r.status); return j; };
+const px = t => (t - D.lo) / (D.hi - D.lo) * $("strip").clientWidth, at = x => D.lo + x / $("strip").clientWidth * (D.hi - D.lo);
+const changed = () => a !== D.start || b !== D.end;
+
+/* ---- draw */
+function cropX(t) { const k = D.crop; if (!k.length) return .5; let i = k.findIndex(p => p[0] > t); if (i < 0) return k.at(-1)[1]; if (!i) return k[0][1];
+  const [t0, x0] = k[i - 1], [t1, x1] = k[i]; return Math.abs(x1 - x0) > .12 * Math.max(1, (t1 - t0) / 250) ? x0 : x0 + (x1 - x0) * (t - t0) / (t1 - t0); }
+function draw() {
+  $("a").style.left = $("sel").style.left = px(a) + "px"; $("b").style.left = px(b) + "px"; $("sel").style.width = px(b) - px(a) + "px";
+  $("ta").textContent = clock(a); $("tb").textContent = clock(b); $("len").textContent = ((b - a) / 1000).toFixed(1) + " s";
+  for (const [g, t] of [["a", a], ["b", b]]) { const e = $(g); e.setAttribute("aria-valuemin", D.lo); e.setAttribute("aria-valuemax", D.hi); e.setAttribute("aria-valuenow", t); e.setAttribute("aria-valuetext", clock(t)); }
+  const W = $("words").children; let first = -1, last = -1;
+  D.words.forEach((w, i) => { const on = w[0] >= a && w[0] < b; W[i].className = on ? "in" : ""; if (on) { if (first < 0) first = i; last = i; } });
+  if (first >= 0) { W[first].classList.add("first"); W[last].classList.add("last"); }
+  $("save").disabled = busy || !!D.locked || !changed(); $("undo").disabled = busy || !changed();
+}
+function strip() {
+  const c = $("c"), r = devicePixelRatio || 1; c.width = c.clientWidth * r; c.height = c.clientHeight * r; const g = c.getContext("2d"); g.scale(r, r); g.fillStyle = "#5b6671";
+  for (const [s, e] of D.words) g.fillRect(px(s), 24, Math.max(px(e) - px(s) - .6, 1), 24); }
+function tick() {
+  if (D) { const t = D.lo + v.currentTime * 1000; $("head").style.left = px(t) + "px";
+    if (until !== null && t >= until && !v.paused) { v.pause(); until = null; }
+    const w = v.videoWidth / v.videoHeight || 16 / 9, f = 9 / 16 / w; $("frame").style.width = f * 100 + "%"; $("frame").style.left = Math.min(Math.max(cropX(t) - f / 2, 0), 1 - f) * 100 + "%";
+    if (!v.paused) D.words.forEach((x, i) => $("words").children[i].classList.toggle("now", t >= x[0] && t < x[1])); }
+  requestAnimationFrame(tick); }
+
+/* ---- move an edge */
+const edges = e => D.words.map(w => e === "a" ? w[0] : w[1]);
+function snap(e, t) { const near = Math.max(400, at(12) - D.lo); let best = t, d = near; for (const x of edges(e)) if (Math.abs(x - t) < d) { d = Math.abs(x - t); best = x; } return best; }
+function move(e, t, show = true) {
+  if (busy || D.locked) return; t = Math.round(t); until = null; v.pause();
+  if (e === "a") a = Math.min(Math.max(t, D.lo, b - D.longest), b - D.shortest); else b = Math.max(Math.min(t, D.hi, a + D.longest), a + D.shortest);
+  choose(e); draw(); if (show) seek(e === "a" ? a : b - 40); if (!busy) say(changed() ? "Not saved yet" : ""); }
+function choose(e) { edge = e; $("ea").setAttribute("aria-pressed", e === "a"); $("eb").setAttribute("aria-pressed", e === "b"); }
+function seek(t) { seekTo = Math.max((t - D.lo) / 1000, 0); if (!v.seeking) { v.currentTime = seekTo; seekTo = null; } }
+v.onseeked = () => { if (seekTo !== null) { v.currentTime = seekTo; seekTo = null; } };
+for (const g of ["a", "b"]) {
+  const el = $(g); let off = null;
+  el.onpointerdown = e => { if (busy || D.locked) return; e.preventDefault(); el.focus(); el.setPointerCapture(e.pointerId); off = e.clientX - $("strip").getBoundingClientRect().left - px(g === "a" ? a : b); choose(g); };
+  el.onpointermove = e => { if (off !== null) move(g, snap(g, at(e.clientX - $("strip").getBoundingClientRect().left - off))); };
+  el.onpointerup = el.onpointercancel = () => { if (off !== null) { off = null; reveal(); } };
+  el.onfocus = () => choose(g);
+  el.onkeydown = e => { const t = g === "a" ? a : b, s = e.shiftKey ? 1000 : 100, k = {ArrowLeft: t - s, ArrowDown: t - s, ArrowRight: t + s, ArrowUp: t + s, Home: D.lo, End: D.hi}[e.key];
+    if (k !== undefined) { e.preventDefault(); move(g, k); } else if (e.key === "PageUp" || e.key === "PageDown") { e.preventDefault(); word(g, e.key === "PageUp" ? 1 : -1); } };
+}
+function word(e, dir) { const t = e === "a" ? a : b, x = edges(e).filter(x => dir > 0 ? x > t + 1 : x < t - 1).sort((p, q) => dir * (p - q))[0]; if (x !== undefined) { move(e, x); reveal(); } }
+function reveal() { const w = $("words").querySelector(edge === "a" ? ".first" : ".last"); if (w) $("words").scrollTop = w.offsetTop - $("words").clientHeight / 2; }
+$("strip").onpointerdown = e => { if (e.target.closest(".grip")) return; until = null; seek(at(e.clientX - $("strip").getBoundingClientRect().left)); };
+document.querySelectorAll(".step").forEach(x => x.onclick = () => x.dataset.w ? word(edge, +x.dataset.w) : (move(edge, (edge === "a" ? a : b) + +x.dataset.ms), reveal()));
+$("ea").onclick = () => { choose("a"); seek(a); reveal(); }; $("eb").onclick = () => { choose("b"); seek(b - 40); reveal(); };
+$("undo").onclick = () => { a = D.start; b = D.end; draw(); seek(a); say(""); reveal(); };
+
+/* ---- play */
+const play = from => { v.currentTime = (from - D.lo) / 1000; until = b; v.play().catch(e => e.name === "AbortError" || say("This browser would not play it: " + e.message, "bad")); };
+$("play").onclick = () => v.paused ? play(a) : (until = null, v.pause()); $("tail").onclick = () => play(Math.max(a, b - 3000));
+v.onplay = () => $("play").textContent = "Pause"; v.onpause = () => $("play").textContent = "Play clip";
+document.onkeydown = e => { if (e.key === " " && !e.target.closest("button")) { e.preventDefault(); $("play").click(); } };
+v.onloadeddata = () => { $("wait").hidden = true; seek(edge === "a" ? a : b - 40); };
+v.onerror = async () => { $("wait").hidden = false; $("wait").textContent = "The recording cannot be shown."; try { await get(v.src); } catch (e) { $("wait").textContent = "The recording cannot be shown: " + e.message; } };
+
+/* ---- load, save */
+async function load(p, keep) {
+  const d = await get(`/edit/${encodeURIComponent(id)}/data?pad=${p}`); pad = p; D = d; if (!keep) { a = d.start; b = d.end; }
+  document.title = "Trim: " + d.title; $("title").textContent = d.title; $("sub").textContent = `Look: ${d.look} · the yellow frame is what the 9:16 clip shows`;
+  $("edit").hidden = $("bar").hidden = false;
+  $("words").replaceChildren(...d.words.map(w => { const x = document.createElement("button"); x.textContent = w[2]; x.title = clock(w[0]); x.onclick = () => move(edge, edge === "a" ? w[0] : w[1]); return x; }));
+  if (!d.words.length) $("words").textContent = "No words were recognised here.";
+  $("wait").hidden = false; $("wait").textContent = "Preparing the recording…"; v.src = `/edit/${encodeURIComponent(id)}/recording.mp4?lo=${d.lo}&hi=${d.hi}`;
+  $("more").disabled = p >= 600000 || (d.lo === 0 && d.hi === d.duration);
+  strip(); draw(); reveal();
+  if (d.locked) { say(d.locked, "bad"); document.querySelectorAll(".grip,.edge,.step").forEach(x => { x.style.opacity = .4; x.disabled = true; x.tabIndex = -1; }); $("hint").hidden = true; }
+  else if (d.job && d.job.state === "working") follow(); else if (d.job && d.job.state === "failed" && !keep) say("The last render failed: " + d.job.error + " The old version is still in place.", "bad");
+}
+$("more").onclick = () => load(pad < 120000 ? 120000 : 600000, true).catch(e => say(e.message, "bad"));
+async function follow() {
+  busy = true; v.pause(); draw(); $("done").hidden = true; $("out").removeAttribute("src"); $("out").load(); const t0 = Date.now();
+  for (;;) {
+    let j; try { j = await get(`/edit/${encodeURIComponent(id)}/job`); } catch (e) { say(e.message + " Trying again…", "bad"); await new Promise(r => setTimeout(r, 3000)); continue; }
+    if (j.state === "working") say(`${j.step}… ${Math.round((Date.now() - t0) / 1000)} s`);
+    else { busy = false;
+      if (j.state === "done") { await load(30000); say("Saved and rendered.", "good"); $("done").hidden = false; $("out").src = `/edit/${encodeURIComponent(id)}/clip.mp4?t=${Date.now()}`; $("done").scrollIntoView({behavior: "smooth", block: "nearest"}); }
+      else { draw(); say(j.state === "failed" ? "Not saved: " + j.error + " The old version is still in place." : "HIVE-Social was restarted while it was rendering. The old version is still in place; save again.", "bad"); }
+      return; }
+    await new Promise(r => setTimeout(r, 700)); } }
+$("save").onclick = async () => { if (busy) return; busy = true; draw(); say("Saving…");
+  try { await get(`/edit/${encodeURIComponent(id)}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({start_ms: a, end_ms: b})}); follow(); }
+  catch (e) { busy = false; draw(); say(e.message, "bad"); } };
+addEventListener("resize", () => { if (D) { strip(); draw(); } }); addEventListener("beforeunload", e => { if (D && changed() && !busy) e.preventDefault(); });
+if (id) load(30000).catch(e => { $("title").textContent = "This clip cannot be opened"; $("sub").textContent = e.message; });
+else get("/edit/all/data").then(l => { $("title").textContent = "Rendered clips"; $("list").replaceChildren(...l.map(c => { const x = document.createElement("a"); x.href = "/edit/" + c.id; x.textContent = c.title; const s = document.createElement("div"); s.className = "dim"; s.textContent = `${c.s.toFixed(1)} s · ${c.status}`; x.append(s); return x; })); if (!l.length) $("sub").textContent = "Nothing has been rendered yet."; }).catch(e => { $("title").textContent = "No clips to show"; $("sub").textContent = e.message; });
+tick();
+</script></body></html>

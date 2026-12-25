@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
@@ -35,6 +36,16 @@ def connect():
     con = psycopg.connect(os.environ["HIVE_DB_URL"], autocommit=True, row_factory=dict_row, connect_timeout=10)
     register_vector(con)
     return con
+
+
+@contextmanager
+def gpu(con):
+    """One heavy job at a time across the daemon, the CLI and every MCP client. Postgres frees it if the holder dies."""
+    con.execute("select pg_advisory_lock(7301)")
+    try:
+        yield
+    finally:
+        con.execute("select pg_advisory_unlock(7301)")
 
 
 def migrate() -> list[str]:

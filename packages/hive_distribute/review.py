@@ -1,6 +1,9 @@
-"""Obsidian review queue: write a note per batch, parse it back strictly once the human sets status: approved."""
+"""Obsidian review queue: write a note per batch, parse it back strictly once the human sets status: approved.
+The note names the exact file a person looked at (`Version:`); a clip that changed since then is never sent."""
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import shutil
 from datetime import date, datetime, timedelta, timezone
@@ -15,12 +18,81 @@ from . import copywriter
 TIME_FMT = "%Y-%m-%d %H:%M"
 ITEM = re.compile(r"^- \[([ xX])\] ([A-Za-z0-9_-]+):([a-z0-9_]+)\s*$")
 MIN_LEAD = timedelta(minutes=10)
+VERSION = re.compile(r"^Version: ([0-9a-f]{12})\b")
+EDIT_URL = "http://127.0.0.1:8797/edit/"
 
 
 class ReviewError(ValueError):
     def __init__(self, errors: list[str]):
         super().__init__("; ".join(errors))
         self.errors = errors
+
+
+def version(path) -> str:
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()[:12]
+
+
+def _version_line(clip_id: str, render) -> str:
+    return f"Version: {version(render)} · [Trim this clip]({EDIT_URL}{clip_id})"
+
+
+def locked(con, clip_id: str) -> str | None:
+    """Why this clip may not change any more, or None."""
+    row = con.execute("select c.status, (select max(p.platform) from published_posts p where p.clip_id = c.clip_id and p.status <> 'failed') posted from clips c where c.clip_id = %s",
+                      (clip_id,)).fetchone()
+    if row["status"] in ("approved", "scheduled"):
+        return f"is already {row['status']}"
+    if row.get("posted"):
+        return f"was already sent to {row['posted']}"
+    for p in hive_core.VAULT_QUEUE.glob("*.md"):
+        text = p.read_text("utf-8")
+        if frontmatter(text).get("status") == "approved" and any((m := ITEM.match(x)) and m.group(1) != " " and m.group(2) == clip_id for x in text.splitlines()):
+            return f"is approved in the review note {p.name}"
+    return None
+
+
+def changed(clip_id: str, render) -> list[Path]:
+    """The clip was rendered again: in every waiting note, name the new version and clear its ticks, so an old look cannot approve it."""
+    out = []
+    for p in hive_core.VAULT_QUEUE.glob("*.md"):
+        text = p.read_text("utf-8")
+        if f"## {clip_id} " not in text or frontmatter(text).get("status") in ("approved", "scheduled"):
+            continue
+        now, lines, mine, fence = _version_line(clip_id, render), [], False, False
+        if now in text.splitlines():
+            continue                                    # the same picture and sound as before
+        for line in text.splitlines():
+            if line.startswith("```"):
+                fence = not fence
+            elif not fence:
+                if line.startswith("## "):
+                    mine = line.startswith(f"## {clip_id} ")
+                if mine and (VERSION.match(line) or line.startswith("Changed ")):
+                    continue
+                if (m := ITEM.match(line)) and m.group(2) == clip_id:
+                    line = f"- [ ] {clip_id}:{m.group(3)}"
+            lines.append(line)
+            if mine and not fence and line.startswith("File: "):
+                lines += [now, f"Changed {datetime.now():{TIME_FMT}}, after this note was written: watch it again, then tick the platforms you want."]
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text("\n".join(lines) + "\n", "utf-8", newline="\n")
+        os.replace(tmp, p)
+        thumb = Path(render).with_suffix(".jpg")
+        if thumb.exists():
+            (p.parent / "media").mkdir(exist_ok=True)
+            shutil.copyfile(thumb, p.parent / "media" / f"{clip_id}.jpg")
+        out.append(p)
+    return out
+
+
+def stale(item: dict, render) -> str | None:
+    """Is this file the one the person saw when they ticked it? None = yes."""
+    if item["version"]:
+        same = item["version"] == version(render)
+    else:                                               # a note from before versions existed: good if the file is not younger than the note's day
+        same = str(datetime.fromtimestamp(os.path.getmtime(render)).date()) <= item["day"]
+    return None if same else "the clip was changed after this note was written; watch it again and queue it for review again"
 
 
 def _dt(v):
@@ -99,6 +171,7 @@ def write_note(con, clips: list[dict], day, accounts: dict[str, str] | None = No
         body += [f"## {clip['clip_id']} — {clip.get('title') or ''}",
                  f"![[media/{clip['clip_id']}.jpg]]" if thumb and thumb.exists() else "(no thumbnail)",
                  f"File: [{render.name}]({render.as_uri()})" if render else "File: (not rendered)",
+                 *([_version_line(clip["clip_id"], render)] if render and render.exists() else []),
                  f"Score: {float(clip.get('final_score') or 0):.2f} · Look: {clip.get('render_style') or 'fast'}"
                  + (" · has AI-generated b-roll: tick the platform's AI/altered-content box" if clip.get("render_style") == "horror_teaser" else ""), ""]
         for p in ch["platforms"]:
@@ -157,14 +230,14 @@ def _reserved(q: Path, tz) -> dict[str, list[datetime]]:
 
 
 def approved(path) -> list[dict]:
-    """-> [{clip_id, platform, copy, when(UTC datetime)}] for ticked items. Raises ReviewError listing bad lines."""
+    """-> [{clip_id, platform, copy, when(UTC datetime), version, day}] for ticked items. Raises ReviewError listing bad lines."""
     text = Path(path).read_text("utf-8")
     fm = frontmatter(text)
     if fm.get("status") != "approved":
         return []
     chans = hive_core.config("channels")
     tz, clips, ok = ZoneInfo(chans["schedule"]["timezone"]), set(map(str, fm["clips"] if isinstance(fm.get("clips"), list) else [fm.get("clips")])), set(chans["postiz_platforms"])
-    items, errors, cur, fence = [], [], None, None
+    items, errors, cur, fence, seen, section = [], [], None, None, {}, ""
     for no, line in enumerate(text.splitlines(), 1):
         if fence is not None:
             if line.strip() == "```":
@@ -174,6 +247,10 @@ def approved(path) -> list[dict]:
             else:
                 fence.append(line)
             continue
+        if line.startswith("## "):
+            section = line[3:].split(" ")[0]
+        elif v := VERSION.match(line):
+            seen[section] = v.group(1)
         m = ITEM.match(line)
         if m:
             cur = None
@@ -209,4 +286,4 @@ def approved(path) -> list[dict]:
                 errors.append(f"line {it['line']}: {it['clip_id']}:{it['platform']}: {why}")
     if errors:
         raise ReviewError(errors)
-    return [{k: it[k] for k in ("clip_id", "platform", "copy", "when")} for it in items]
+    return [{**{k: it[k] for k in ("clip_id", "platform", "copy", "when")}, "version": seen.get(it["clip_id"]), "day": str(fm.get("day") or "")} for it in items]

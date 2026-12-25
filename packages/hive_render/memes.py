@@ -8,7 +8,6 @@ import csv
 import hashlib
 import html
 import json
-import logging
 import os
 import random
 import re
@@ -171,32 +170,39 @@ def _sounds(d: Path, tools: dict) -> dict[str, Path]:
     return out
 
 
-def memes(src: Path, words: list[dict], opt: dict, ctx: dict) -> Path:
-    """The styles step. The plan is saved beside the clip's work files so a person can see why each meme was picked."""
-    from hive_render.styles import ASSETS, _ff, _hyperframes
-    root = Path(ctx["tools"]["memes"])
-    try:
-        used = _load(USED)
-        events = plan(words, ctx["dur"], opt, index(root), used)
-    except LLMError as e:              # local model off: keep the look, lose only the memes
-        logging.getLogger(__name__).warning("memes skipped: %s", e)
-        return src
-    if not events:
-        return src
-    ctx["events"] = events
-    rnd, p = random.Random(ctx["clip_id"]), ctx["dir"] / "memes"
-    p.mkdir()
-    moves = ["slam", "spin", "peek", "drop", "tv", "full"]
+def choose(words: list[dict], dur_ms: int, opt: dict, c: dict) -> list[dict]:
+    """The plan plus how each thing moves, fixed per event so that dropping one leaves the others as they were."""
+    from hive_core import config
+    used = _load(USED)
+    events = plan(words, dur_ms, opt, index(Path(config("styles")["tools"]["memes"])), used)
+    rnd, moves = random.Random(c["clip_id"]), ["slam", "spin", "peek", "drop", "tv", "full"]
     rnd.shuffle(moves)
-    divs, data, seen = [], [], 0
-    for i, e in enumerate(events):
-        row = {"id": i, "kind": e["kind"], "t": e["t"] / 1000, "end": e["end"] / 1000, "tilt": rnd.choice([-7, -4, 4, 7]), "side": rnd.choice([-1, 1])}
+    n = 0
+    for e in events:
+        e.update(tilt=rnd.choice([-7, -4, 4, 7]), side=rnd.choice([-1, 1]))
         if e["kind"] == "meme":
-            row["move"] = moves[seen % len(moves)]
-            seen += 1
+            e["move"] = moves[n % len(moves)]
+            n += 1
+            used[e["file"]] = used.get(e["file"], 0) + 1
+    if n:
+        _save(USED, used)
+    return events
+
+
+def memes(src: Path, opt: dict, c: dict, a: int, b: int, d: Path) -> Path:
+    """The styles step: memes, emoji and slams of output frames [a, b)."""
+    from hive_core import config
+    from hive_render.styles import _hyperframes, _page
+    root, p, fps = Path(config("styles")["tools"]["memes"]), d / "memes", c["fps"]
+    p.mkdir()
+    divs, data = [], []
+    for i, e in enumerate(r for r in c["rows"] if r["kind"] in ("meme", "slam", "emoji") and r["t"] < b and r["end"] > a):
+        row = {"id": i, "kind": e["kind"], "t": e["t"] / fps, "end": e["end"] / fps, "tilt": e.get("tilt", 4), "side": e.get("side", 1)}
+        if e["kind"] == "meme":
+            row["move"] = e.get("move", "slam")
             img = f"m{i}{Path(e['file']).suffix}"
             shutil.copy(root / e["file"], p / img)
-            burst = "".join(f"<i style='transform:rotate({a}deg)'></i>" for a in range(0, 360, 20))
+            burst = "".join(f"<i style='transform:rotate({x}deg)'></i>" for x in range(0, 360, 20))
             divs.append(f'<div class="meme {row["move"]}" id="e{i}"><div class="rays">{burst}</div><div class="card"><img src="{img}"></div></div>')
         elif e["kind"] == "slam":
             size = min(330, round(1300 / max(len(e["text"]), 3)))
@@ -204,22 +210,25 @@ def memes(src: Path, words: list[dict], opt: dict, ctx: dict) -> Path:
         else:
             divs.append(f'<div class="emoji" id="e{i}">' + "".join(f"<span>{html.escape(e['text'])}</span>" for _ in range(5)) + "</div>")
         data.append(row)
-    page = (ASSETS / "memes.html").read_text("utf-8")
-    for k, v in {"__DUR__": f"{ctx['dur'] / 1000:.3f}", "__TOP__": str(opt.get("top", 330)), "__EVENTS__": "\n".join(divs), "__DATA__": json.dumps(data)}.items():
-        page = page.replace(k, v)
-    pic = _hyperframes(p, src, page, ctx)
-    snd, ins, mix = _sounds(p, ctx["tools"]), [], []
-    for e in events:
-        for name, vol in {"meme": [("whoosh", 0.35), (e.get("emotion"), 0.4)], "slam": [("boom", 0.55)], "emoji": [("pop", 0.3)]}[e["kind"]]:
-            if name in snd:
-                ins += ["-i", snd[name]]
-                mix.append(f"[{len(mix) + 2}:a]volume={vol},adelay={e['t']}:all=1[x{len(mix)}]")
-    names = "".join(f"[x{i}]" for i in range(len(mix)))
-    _ff("-i", pic, "-i", src, *ins, "-filter_complex", ";".join(mix) + f";[1:a]aformat=sample_rates=48000:channel_layouts=stereo[v];[v]{names}amix=inputs={len(mix) + 1}:normalize=0:duration=first[a]",
-        "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", ctx["dir"] / "memes.mp4")
-    for e in events:
-        if e["kind"] == "meme":
-            used[e["file"]] = used.get(e["file"], 0) + 1
-    _save(USED, used)
-    _save(WORK / "memes" / "plans" / f"{ctx['clip_id'] or 'clip'}.json", events)
-    return ctx["dir"] / "memes.mp4"
+    return _hyperframes(p, src, _page("memes.html", c, a, b, TOP=str(opt.get("top", 330)), EVENTS="\n".join(divs), DATA=json.dumps(data)), c)
+
+
+def sound(wav: Path, c: dict) -> Path:
+    """A whoosh, pop or boom on every meme, over the whole clip."""
+    from hive_core import config
+    from hive_render.beats import cached
+    from hive_render.styles import _ff
+    events = [[r["kind"], r.get("emotion"), round(r["t"] * 1000 / c["fps"])] for r in c["rows"] if r["kind"] in ("meme", "slam", "emoji")]
+    if not events:
+        return wav
+
+    def make(out):
+        snd, ins, mix = _sounds(c["dir"], config("styles")["tools"]), [], []
+        for kind, emotion, t in events:
+            for name, vol in {"meme": [("whoosh", 0.35), (emotion, 0.4)], "slam": [("boom", 0.55)], "emoji": [("pop", 0.3)]}[kind]:
+                if name in snd:
+                    ins += ["-i", snd[name]]
+                    mix.append(f"[{len(mix) + 1}:a]volume={vol},adelay={t}:all=1[x{len(mix)}]")
+        names = "".join(f"[x{i}]" for i in range(len(mix)))
+        _ff("-i", wav, *ins, "-filter_complex", ";".join(mix) + f";[0:a]aformat=sample_rates=48000:channel_layouts=stereo[v];[v]{names}amix=inputs={len(mix) + 1}:normalize=0:duration=first[a]", "-map", "[a]", out)
+    return cached(c, "memes", [wav.name, events], "wav", make)

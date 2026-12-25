@@ -253,16 +253,28 @@ def _host_only(header: str) -> str:
     return header[:header.index("]") + 1] if header.startswith("[") else header.split(":")[0]
 
 
+def _allowed(request) -> bool:
+    """Loopback only: a foreign Host is DNS rebinding. Markers are for Touch Portal, so anything from a browser is refused.
+    The trim page is a browser page: it may only be opened directly and only talk to itself."""
+    h, host = request.headers, request.headers.get("host", "")
+    if _host_only(host) not in LOOPBACK:
+        return False
+    if not (request.url.path + "/").startswith("/edit/"):
+        return "origin" not in h and "sec-fetch-site" not in h          # <img src> from a web page sends no Origin
+    if h.get("sec-fetch-site", "none") not in ("none", "same-origin") or h.get("origin", f"http://{host}") != f"http://{host}":
+        return False
+    return request.method in ("GET", "HEAD") or "origin" in h
+
+
 def marker_app(obs):
-    """Touch Portal target. Loopback only: foreign Host headers (DNS rebinding) and any Origin (browsers) are refused."""
+    """The engine's local web server: Touch Portal markers and the trim page."""
     from fastapi import FastAPI
     from fastapi.responses import JSONResponse
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def loopback_only(request, call_next):
-        if _host_only(request.headers.get("host", "")) not in LOOPBACK or "origin" in request.headers \
-                or "sec-fetch-site" in request.headers:   # <img src> from a web page sends no Origin
+        if not _allowed(request):
             return JSONResponse({"error": "forbidden"}, status_code=403)
         return await call_next(request)
 
@@ -275,6 +287,8 @@ def marker_app(obs):
         except NotRecording:
             return JSONResponse({"error": "not recording"}, status_code=409)
 
+    import hive_edit
+    app.include_router(hive_edit.router)
     return app
 
 

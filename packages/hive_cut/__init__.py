@@ -90,6 +90,10 @@ def cut(con, asset_id: str, n: int = 5) -> list[dict]:
         for r in picked:
             s, e = r["start_ms"], r["end_ms"]
             clip_id = f"{asset_id}-{s}-{e}"
+            old = con.execute("select * from clips where clip_id = %s", (clip_id,)).fetchone()
+            if old and (old["start_ms"], old["end_ms"]) != (s, e):
+                rows.append(old)          # a person trimmed this one: a second cut of the recording must not undo that
+                continue
             words = [dict(w, s=w["s"] - s, e=w["e"] - s) for w in tr["words"] if s <= w["s"] < e]
             fit = visual.reframe(asset["local_path"], s, e, cuts)
             otio_path = timeline.write_otio(

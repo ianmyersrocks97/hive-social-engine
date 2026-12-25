@@ -61,6 +61,10 @@ def distribute(con, note_path, kind: str = "schedule") -> dict:
             out["failed"].append(label)
             out["errors"].append(f"{label}: clip has no rendered file")
             continue
+        if why := review.stale(it, clip["render_path"]):
+            out["failed"].append(label)
+            out["errors"].append(f"{label}: {why}")
+            continue
         title, body = review.split_copy(platform, it["copy"])
         row = con.execute(
             "insert into published_posts(clip_id, platform, caption, render_lane, status) values (%s,%s,%s,%s,'submitting') "
@@ -83,6 +87,9 @@ def distribute(con, note_path, kind: str = "schedule") -> dict:
                 when = review.next_slot(platform, review._taken(con, platform), now, sched)
             if it["clip_id"] not in uploads:
                 uploads[it["clip_id"]] = postiz.upload(clip["render_path"])["path"]
+                if why := review.stale(it, clip["render_path"]):      # it changed while it was being uploaded
+                    del uploads[it["clip_id"]]
+                    raise postiz.PostizError(why)
             res = postiz.schedule(integ, when, body, uploads[it["clip_id"]], _settings(platform, title), kind)
         except postiz.Uncertain as ex:
             con.execute("update published_posts set status='uncertain', integration_id=%s, scheduled_at=%s where post_id=%s", (integ, when, pid))

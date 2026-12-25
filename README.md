@@ -6,6 +6,7 @@ Stream recording in, captioned 9:16 clips out, a review note in Obsidian, then P
 1. Double-click `HIVE-Social.cmd` (leave it open). It watches `C:\hive-social\staging`, OBS recordings and review notes.
 2. Drop a video into `C:\hive-social\staging\<channel>\` (`alian_myr5`, `hexgenie_dev`, `haunt_ar`, `pantheon`), or just stop an OBS recording.
 3. Open `06 - Streaming & Content/SocialQueue/<date>.md` in the vault. Watch the clips, edit the copy, untick what you don't want.
+   To move the start or end of a clip, press **Trim this clip** under it. The clip is made again, the note's picture and version are updated and its ticks are cleared: watch it and tick it again.
 4. Set `status: approved`. Ticked items are scheduled in Postiz. TikTok, X and Reddit copy is under "Post by hand".
 
 Mark a moment live: Touch Portal HTTP action `http://127.0.0.1:8797/marker/clip_now` keeps the last 45 s, always. `marker/character:DJ_Scratch` and so on just tag it. Needs OBS > Tools > WebSocket Server Settings > Enable.
@@ -23,7 +24,13 @@ Each channel has a default look (`style:` in `config/channels.yaml`). To pick an
 
 Settings: `config/styles.yaml`. Caption CSS and templates: `packages/hive_render/assets/`. Callouts and diagram steps come from the local model and only appear on words that were really said.
 B-roll comes from `C:\hive-social\broll\<channel>\*.mp4`: drop in your own, or `server.py broll haunt_ar` makes one per prompt with the local LTX (about 40 GB of free memory, so close big apps first).
-Every look also gets memes, emoji bursts and full-screen words (`memes:` in `config/styles.yaml` sets how many, or delete the line to turn them off). The local model finds the joke lines, picks the meme whose usual meaning fits, and it lands on the spoken word. Why each one was picked: `C:\hive-social\memes\plans\<clip>.json`. To add a meme, put the image in `D:\MOM Rig\image-bank\<emotion>\` and add a row to `manifest.tsv`; it is learned on the next render. If LM Studio is off, the look renders without memes.
+Every look also gets memes, emoji bursts and full-screen words (`memes:` in `config/styles.yaml` sets how many, or delete the line to turn them off). The local model finds the joke lines, picks the meme whose usual meaning fits, and it lands on the spoken word. Why each one was picked: `C:\hive-social\plans\<clip>.<look>.json`. To add a meme, put the image in `D:\MOM Rig\image-bank\<emotion>\` and add a row to `manifest.tsv`; it is learned on the next render. If LM Studio is off, the look renders without memes.
+
+## Trimming a clip
+`HIVE-Social.cmd` must be open. The link opens `http://127.0.0.1:8797/edit/<clip id>` on this PC. Drag the two ends, tap a word, or use the arrow keys; ends snap to words. A clip can grow past its old ends, 3 to 180 s, inside the recording. Save makes it again. An approved, scheduled or posted clip is locked and the page says why.
+Only the changed parts are drawn again (about 3 s each, joined without re-encoding). Finished parts are kept in `C:\hive-social\cache`, at most 4 GB, oldest removed first (`HIVE_CACHE_GB` changes the limit). Deleting that folder is safe: the next render is a full one. Jokes, callouts and b-roll are picked once per clip and look and kept in `C:\hive-social\plans`; delete a clip's file there to have new ones picked.
+From a phone: not switched on. The page only answers this PC and has no login, so do not bind it to the network or forward the port. The safe way is an SSH tunnel from the phone (`ssh -L 8797:127.0.0.1:8797 <this PC>`, key login only, over a private network such as Tailscale), then open the same 127.0.0.1 address on the phone.
+
 Many memes are film stills or real people: a platform can still claim or limit a monetised post.
 
 One file by hand: `C:\envs\hive-social\Scripts\python.exe mcp_server\server.py run "<video>" [channel]`
@@ -34,6 +41,7 @@ One file by hand: `C:\envs\hive-social\Scripts\python.exe mcp_server\server.py r
 | `hive_ingest` | staging + OBS watcher, markers, verified Google Drive archive (`gdrive-archive:hive-social/raw`) and staging clean-up after 3 days |
 | `hive_cut` | faster-whisper, scene cuts, face/motion reframing, local LLM scoring (LM Studio), `.otio` |
 | `hive_render` | `fast` = FFmpeg NVENC, `studio` = DaVinci Resolve Studio headless (Resolve must be closed) |
+| `hive_edit` | the trim page |
 | `hive_distribute` | platform copy, review notes, Postiz over MCP |
 | `hive_pulse` | metrics at 1h/24h/7d/30d, Monday report in `SocialQueue/pulse`, retunes `config/scoring_weights.yaml` |
 | `mcp_server` | `ingest_vod generate_cuts render_clip queue_review schedule_post query_analytics pipeline_status` |
