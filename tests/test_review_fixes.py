@@ -76,19 +76,3 @@ def test_two_quick_presses_both_covered():
     tr = {"words": [], "silences": [], "energy": [0.0] * 400}
     w = score.candidates(tr, [], [{"t_ms": t, "tag": "clip_now"} for t in (80_000, 80_500, 100_000)], 200_000)
     assert [(x["start_ms"], x["end_ms"]) for x in w] == [(35_000, 80_000), (55_000, 100_000)]
-
-
-@pytest.mark.parametrize("open_project,quits", [("hive_x", True), ("Ians film", False)])
-def test_resolve_failure_surfaces_and_a_persons_session_survives(monkeypatch, open_project, quits):
-    from hive_cut import timeline
-    from hive_render import studio
-    did = []
-    pm = NS(GetCurrentProject=lambda: NS(GetName=lambda: open_project), CloseProject=lambda p: None, DeleteProject=lambda n: None)
-    monkeypatch.setattr(studio, "_running", lambda: False)
-    monkeypatch.setattr(studio.subprocess, "Popen", lambda *a, **k: NS(wait=lambda t: did.append("wait"), pid=0))
-    monkeypatch.setattr(studio, "_connect", lambda p: NS(GetProjectManager=lambda: pm, Quit=lambda: did.append("quit")))
-    monkeypatch.setattr(timeline, "read_otio", lambda p: {})
-    monkeypatch.setattr(studio, "_resolve_render", lambda *a: (_ for _ in ()).throw(RuntimeError("render failed")))
-    with pytest.raises(RuntimeError, match="render failed"):
-        studio.render("x", "y", {"studio": {}})
-    assert did == (["quit", "wait"] if quits else [])

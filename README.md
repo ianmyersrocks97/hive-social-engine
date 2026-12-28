@@ -20,7 +20,7 @@ Each channel has a default look (`style:` in `config/channels.yaml`). To pick an
 | `devlog_motion` | `hexgenie_dev`, `pantheon` | auto-editor, title card + callouts + zooms (HyperFrames), terminal captions |
 | `horror_teaser` | `haunt_ar` | voices isolated and the rest ducked (Demucs), eerie b-roll with GLSL glitches (Editly), horror captions |
 | `explainer_diag` | marker only | auto-editor, step diagram that lights up as it is said (Manim), terminal captions |
-| `fast` / `studio` | marker only | plain FFmpeg / DaVinci Resolve |
+| `fast` | marker only | plain FFmpeg |
 
 Settings: `config/styles.yaml`. Caption CSS and templates: `packages/hive_render/assets/`. Callouts and diagram steps come from the local model and only appear on words that were really said.
 B-roll comes from `C:\hive-social\broll\<channel>\*.mp4`: drop in your own, or `server.py broll haunt_ar` makes one per prompt with the local LTX (about 40 GB of free memory, so close big apps first).
@@ -40,7 +40,7 @@ One file by hand: `C:\envs\hive-social\Scripts\python.exe mcp_server\server.py r
 |---|---|
 | `hive_ingest` | staging + OBS watcher, markers, verified Google Drive archive (`gdrive-archive:hive-social/raw`) and staging clean-up after 3 days |
 | `hive_cut` | faster-whisper, scene cuts, face/motion reframing, local LLM scoring (LM Studio), `.otio` |
-| `hive_render` | `fast` = FFmpeg NVENC, `studio` = DaVinci Resolve Studio headless (Resolve must be closed) |
+| `hive_render` | FFmpeg NVENC, plus the looks above |
 | `hive_edit` | the trim page |
 | `hive_distribute` | platform copy, review notes, Postiz over MCP |
 | `hive_pulse` | metrics at 1h/24h/7d/30d, Monday report in `SocialQueue/pulse`, retunes `config/scoring_weights.yaml` |
@@ -52,13 +52,11 @@ Looks: `uv pip install playwright auto-editor==31.13.0 demucs==4.1.0 manim==0.22
 Supabase: put its connection string in `HIVE_DB_URL` and run `migrate`. Same SQL.
 
 ## Tests
-`pytest` = fast suite. `pytest -m live` = gates on this PC (GPU, Postiz read-only, LM Studio, Resolve, OBS). `tests/drive_mcp.py` = whole pipeline over MCP.
+`pytest` = fast suite. `pytest -m live` = gates on this PC (GPU, Postiz read-only, LM Studio, OBS). `tests/drive_mcp.py` = whole pipeline over MCP.
 
 ## Known limits
 - No speaker names: diarisation needs a gated Hugging Face token.
 - Postiz here has YouTube, Mastodon, Bluesky and Tumblr. X and TikTok stay manual under the studio's zero-paid policy.
 - Views and likes come from YouTube and whatever Postiz reports. Retention (`avg_view_s`, `hold_3s_rate`) has columns but no source yet: YouTube only gives it through the separate Analytics API.
 - MatAnyone2 is left out: its licence forbids commercial use. Captions and effects therefore sit in front of the subject, not behind.
-- The ntsc-rs OpenFX plugin crashes DaVinci Resolve 21 at start on this PC (tested twice, v0.9.7), so it is not installed. The VHS look uses the ntsc-rs command line instead.
 - `devlog_motion` has no animated code diffs: a recording carries no diff to draw.
-- The Studio lane pans once per shot; Resolve's API has no keyframes.

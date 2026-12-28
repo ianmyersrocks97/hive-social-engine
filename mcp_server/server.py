@@ -56,14 +56,12 @@ def generate_cuts(asset_id: str, count: int = 5) -> list[dict]:
 
 
 @tool
-def render_clip(clip_id: str, lane: str = "fast", style: str = "") -> dict:
-    """Render one clip to a captioned 9:16 MP4. style: retro_broadcast, devlog_motion, horror_teaser, explainer_diag, fast (plain FFmpeg)
-    or studio (DaVinci Resolve); empty = the clip's `style:` marker, then its channel's default. lane=studio is the same as style=studio."""
+def render_clip(clip_id: str, style: str = "") -> dict:
+    """Render one clip to a captioned 9:16 MP4. style: retro_broadcast, devlog_motion, horror_teaser, explainer_diag or fast (plain FFmpeg);
+    empty = the clip's `style:` marker, then its channel's default."""
     import hive_render
-    if lane not in ("fast", "studio"):
-        raise ValueError("lane must be fast or studio")
     with connect() as con, gpu(con):
-        return _plain(hive_render.render(con, clip_id, lane, style))
+        return _plain(hive_render.render(con, clip_id, style))
 
 
 @tool
@@ -136,7 +134,7 @@ def _review(con, clip_ids: list[str]) -> str:
     return str(path)
 
 
-def process(con, asset: dict, count: int = 5, lane: str = "fast", retry: bool = False) -> dict:
+def process(con, asset: dict, count: int = 5, retry: bool = False) -> dict:
     """VOD to rendered clips to review note, no human in between. Stops before anything public.
     'cutting', or 'cut' with clips nobody rendered or queued, while we hold the lock = an earlier run died: carry on."""
     import hive_cut
@@ -152,10 +150,10 @@ def process(con, asset: dict, count: int = 5, lane: str = "fast", retry: bool = 
                 continue          # already with a person or scheduled
             try:
                 try:
-                    hive_render.render(con, c["clip_id"], lane, "")
+                    hive_render.render(con, c["clip_id"], "")
                 except Exception as ex:   # a broken look must not cost the clip: render it plain and say why
                     failed[c["clip_id"]] = f"rendered plain, style failed: {ex}"[:500]
-                    hive_render.render(con, c["clip_id"], lane, "fast")
+                    hive_render.render(con, c["clip_id"], "fast")
                 done.append(c["clip_id"])
             except Exception as ex:   # one bad clip must not lose the others
                 failed[c["clip_id"]] = str(ex)[:500]

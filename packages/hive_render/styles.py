@@ -21,12 +21,11 @@ from hive_render import fast, memes
 ASSETS = Path(__file__).parent / "assets"
 PLANS = WORK / "plans"
 BIN = Path(sys.executable).parent                       # auto-editor, demucs, manim and pycaps live beside this Python
-LANES = ("fast", "studio")
 
 
 def route(tags: list[str], channel_cfg: dict) -> str:
     """Marker tag `style:<name>` > the channel's default > fast."""
-    known = {*config("styles")["styles"], *LANES}
+    known = {*config("styles")["styles"], "fast"}
     return next((t[6:] for t in tags if t.startswith("style:") and t[6:] in known), None) or channel_cfg.get("style") or "fast"
 
 

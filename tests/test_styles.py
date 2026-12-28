@@ -11,7 +11,7 @@ def test_route_marker_beats_channel_beats_fast():
     ch = {"style": "devlog_motion"}
     assert styles.route(["pacing:fast", "style:horror_teaser"], ch) == "horror_teaser"
     assert styles.route(["style:no_such_look"], ch) == "devlog_motion"          # a typo on a button never breaks a render
-    assert styles.route(["style:studio"], ch) == "studio"
+    assert styles.route(["style:fast"], ch) == "fast"
     assert styles.route([], {}) == "fast"
 
 
@@ -21,7 +21,7 @@ def test_config_names_only_real_steps_and_assets():
         assert set(s) <= steps, name
         assert (styles.ASSETS / f"{s['captions']}.css").is_file()
     for ch in config("channels")["channels"].values():
-        assert ch["style"] in {*cfg["styles"], *styles.LANES}
+        assert ch["style"] in {*cfg["styles"], "fast"}
 
 
 def test_remap_closes_the_gaps():

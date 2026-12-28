@@ -1,15 +1,10 @@
-"""Fast lane (dynamic 9:16 crop, burned captions, NVENC; drawn beat by beat in beats.py) and the one-pass encode the studio lane ends with."""
+"""Fast lane (dynamic 9:16 crop, burned captions, NVENC; drawn beat by beat in beats.py)"""
 from __future__ import annotations
 
 import json
-import math
-import os
-import re
 import subprocess
-import tempfile
 from pathlib import Path
 
-from hive_render import captions
 
 JUMP = 0.12      # normalised x move between two keyframes that counts as a hard cut (pans are slower than this per 250 ms)
 TOL_PX = 2.0     # simplification tolerance
@@ -78,35 +73,6 @@ def _run(args: list[str], cwd: str) -> str:
     if r.returncode:
         raise RuntimeError(f"ffmpeg failed ({r.returncode}): {r.stderr[-1500:]}")
     return r.stderr
-
-
-def encode(in_args: list[str], vf: str, words: list[dict], preset: dict, out_path, dur_ms: int) -> Path:
-    """The studio lane's last pass: `in_args` = input options + `-i`, `vf` = leading video filters ('' = none).
-    Measures loudness, then one NVENC pass with scale, captions and linear loudnorm. Verified, then atomically moved to out_path."""
-    f = preset["fast"]
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = out_path.with_name(out_path.stem + ".part.mp4")
-    ln = f"loudnorm=I={f['loudness_lufs']}:TP={f['true_peak_db']}:LRA=11"
-    with tempfile.TemporaryDirectory(prefix="hive_fast_") as d:
-        Path(d, "c.ass").write_text(captions.ass(words, preset), "utf-8")
-        chain = ([vf] if vf else []) + [f"scale={f['width']}:{f['height']}:flags=lanczos", f"fps={f['fps']}", "ass=c.ass", "format=yuv420p"]
-        Path(d, "vf.txt").write_text(",".join(chain), "utf-8")
-        log = _run([*in_args, "-t", f"{dur_ms / 1000:.3f}", "-map", "0:a:0", "-af", ln + ":print_format=json", "-f", "null", "-"], d)
-        m = json.loads(re.findall(r"\{[^{}]*\}", log)[-1])
-        af = "aresample=48000"
-        if math.isfinite(float(m["input_i"])):
-            af = (f"{ln}:measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}"
-                  f":measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true,aresample=48000,asetpts=N/SR/TB")
-        _run([*in_args, "-t", f"{dur_ms / 1000:.3f}", "-map", "0:v:0", "-map", "0:a:0?", "-dn", "-/filter:v", "vf.txt", "-af", af,
-              "-c:v", f["codec"], "-preset", f["preset"], "-rc", "vbr", "-cq", str(f["cq"]), "-b:v", "0", "-pix_fmt", "yuv420p",
-              "-c:a", "aac", "-b:a", f["audio_bitrate"], "-ar", "48000", "-movflags", "+faststart", str(tmp_out)], d)
-    p = probe(tmp_out)
-    if not p["size"] or not p["audio"] or abs(p["dur_ms"] - dur_ms) > 150:
-        tmp_out.unlink(missing_ok=True)
-        raise RuntimeError(f"render verification failed: {p}, wanted {dur_ms} ms with audio")
-    os.replace(tmp_out, out_path)
-    return out_path
 
 
 def render(otio_path, out_path, preset: dict, say=None) -> Path:

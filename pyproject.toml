@@ -23,4 +23,4 @@ where = ["packages"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-m 'not live'"
-markers = ["live: needs GPU, Postiz, LM Studio or Resolve on this PC"]
+markers = ["live: needs GPU, Postiz, or LM Studio on this PC"]

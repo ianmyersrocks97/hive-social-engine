@@ -27,8 +27,8 @@ async def main(video, n):
         ids = [c["clip_id"] for c in cuts["result"]]
         for c in cuts["result"]:
             print("  ", c["clip_id"], round(c["final_score"], 2), c["features"], c["platform_fit"], "|", c["title"])
-        for i, cid in enumerate(ids):
-            err, _ = await call("render_clip", clip_id=cid, lane="studio" if i == 0 else "fast")
+        for cid in ids:
+            err, _ = await call("render_clip", clip_id=cid)
             assert not err, "see the ERROR line above"
         err, note = await call("queue_review", clip_ids=ids)
         assert not err, "see the ERROR line above"

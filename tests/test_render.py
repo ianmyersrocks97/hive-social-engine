@@ -1,4 +1,4 @@
-"""Render lane tests. Default run: pure Python only. `-m live` renders for real (NVENC; the studio test starts DaVinci Resolve)."""
+"""Render lane tests. Default run: pure Python only. `-m live` renders for real (NVENC)."""
 import json
 import re
 import subprocess
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hive_render import captions, fast, studio
+from hive_render import captions, fast
 
 PRESET = yaml.safe_load((Path(__file__).parents[1] / "config" / "render_presets.yaml").read_text("utf-8"))
 
@@ -101,14 +101,6 @@ def test_crop_expr_short_for_60s_at_4fps():
         assert abs(x_at(e, i / 4) - min(max(r[i]["x"] * 1920 - 303, 0), 1920 - 606)) < 40 or i % 80 == 0
 
 
-# ---------------------------------------------------------------- studio guard
-def test_studio_refuses_when_resolve_is_running(tmp_path, monkeypatch):
-    monkeypatch.setattr(studio, "_running", lambda: True)
-    monkeypatch.setattr(studio.subprocess, "Popen", lambda *a, **k: pytest.fail("must not start Resolve"))
-    with pytest.raises(RuntimeError, match="already running"):
-        studio.render(tmp_path / "x.otio", tmp_path / "o.mp4", PRESET)
-
-
 # ---------------------------------------------------------------- live
 def make_source(path, seconds=8):
     """640x720 red | 640x720 blue, 30 fps, quiet sine (about -29 LUFS) so loudnorm has real work to do."""
@@ -184,15 +176,4 @@ def test_render_updates_clip_row(tmp_path, monkeypatch):
     assert Path(row["render_path"]).with_suffix(".jpg").is_file()
     assert "render_lane" in con.sql[-1][0] and con.sql[-1][1][1] == "fast"
     with pytest.raises(ValueError):
-        hive_render.render(con, "t-1000-7000", lane="turbo")
-
-
-@pytest.mark.live
-def test_studio_render_and_cleanup(tmp_path):
-    if studio._running():
-        pytest.skip("Resolve is running; the studio lane refuses to touch it")
-    src = tmp_path / "src.mkv"
-    make_source(src)
-    out = studio.render(make_otio(tmp_path, src), tmp_path / "o.mp4", PRESET)
-    check_output(out)
-    assert not studio._running()                                       # the Resolve we started is gone
+        hive_render.render(con, "t-1000-7000", style="turbo")

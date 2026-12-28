@@ -14,10 +14,3 @@ captions:
   highlight: "#FFD400"
   max_words: 4
   bottom_margin: 420       # clears TikTok/Shorts UI
-studio:
-  template_project: null   # name of an existing Resolve project to copy settings from; null = plain project
-  lut: null                # absolute .cube path
-  fusion_title: null       # Fusion title name in the Effects library
-  fairlight_preset: null
-  render_format: mp4
-  render_codec: H264_NVIDIA
